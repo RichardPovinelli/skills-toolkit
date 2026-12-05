@@ -14,6 +14,7 @@ dynamic = ["version"]
 [project.scripts]
 skillkit-validate = "skillkit.validate:main"
 skillkit-evals = "skillkit.evals.runner.__main__:main"
+skillkit-isolation-network = "skillkit.evals.runner.network:main"
 
 [dependency-groups]
 dev = [
