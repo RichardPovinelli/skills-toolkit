@@ -135,12 +135,22 @@ def build_run_layout(
     )
 
 
+def _is_skill_directory(path: Path) -> bool:
+    return not path.is_symlink() and path.is_dir()
+
+
 def _skill_names(paths: RunPaths) -> list[str]:
     exposure = paths.case.exposure
     if exposure.full_catalog:
         skills_root = paths.collection.skills_dir
-        return sorted(p.name for p in skills_root.iterdir() if p.is_dir())
-    missing = [name for name in exposure.skill_names if not (paths.collection.skills_dir / name).is_dir()]
+        return sorted(p.name for p in skills_root.iterdir() if _is_skill_directory(p))
+    missing = [
+        name for name in exposure.skill_names
+        if not name
+        or name in (".", "..")
+        or Path(name).name != name
+        or not _is_skill_directory(paths.collection.skills_dir / name)
+    ]
     if missing:
         raise WorkspaceError(f"case '{paths.case.case_id}' exposes unknown skills: {', '.join(missing)}")
     return list(exposure.skill_names)
@@ -165,27 +175,32 @@ def _copy_state(paths: RunPaths, allowed: set[str]) -> None:
             allowed.add(child.name)
 
 
+def _ignore(dir_path: str, names: list[str]) -> set[str]:
+    skip = {n for n in names if n in SKIP_COPY_NAMES}
+    # This repo contains a self-referential symlink (skills/skills); copying
+    # any symlink would either recurse infinitely or let the sandbox agent
+    # follow an absolute path back into the host repo. Regular files only.
+    skip |= {n for n in names if (Path(dir_path) / n).is_symlink()}
+    return skip
+
+
 def _copy_skills_tree(paths: RunPaths, allowed: set[str]) -> None:
     """Copy repo skills (a subtree, or all of skills/ for ".") into the workspace (A-2)."""
     subtree = paths.case.skills_tree
     if not subtree:
         return
+    if Path(subtree).is_absolute() or ".." in Path(subtree).parts:
+        raise WorkspaceError(f"invalid skills_tree path: {subtree!r}")
     src = paths.collection.skills_dir
     if subtree != ".":
         src = src / subtree
-    if not src.is_dir():
+    if not _is_skill_directory(src) or any(
+        p.is_symlink() for p in src.parents if p.is_relative_to(paths.collection.skills_dir)
+    ):
         raise WorkspaceError(f"skills_tree source missing: {src}")
     dest = paths.workspace_dir / "skills"
     if subtree != ".":
         dest = dest / subtree
-
-    def _ignore(dir_path: str, names: list[str]) -> set[str]:
-        skip = {n for n in names if n in SKIP_COPY_NAMES}
-        # This repo contains a self-referential symlink (skills/skills); copying
-        # any symlink would either recurse infinitely or let the sandbox agent
-        # follow an absolute path back into the host repo. Regular files only.
-        skip |= {n for n in names if (Path(dir_path) / n).is_symlink()}
-        return skip
 
     shutil.copytree(src, dest, ignore=_ignore)
     allowed.add("skills")
@@ -222,7 +237,7 @@ def provision(paths: RunPaths) -> frozenset[str]:
         link = paths.exposure_dir / name
         if link.is_symlink() or link.exists():
             raise WorkspaceError(f"exposure collision for skill '{name}': {link}")
-        link.symlink_to(paths.collection.skills_dir / name, target_is_directory=True)
+        shutil.copytree(paths.collection.skills_dir / name, link, ignore=_ignore)
 
     _init_git(paths)
     return frozenset(allowed)

@@ -91,7 +91,7 @@ def test_build_run_layout_refuses_collision(tmp_path: Path) -> None:
         workspace.build_run_layout(paths.repo_root, make_case(), tmp_path / "runs", RUN_ID)
 
 
-def test_provision_copies_fixtures_and_links_full_catalog(tmp_path: Path) -> None:
+def test_provision_copies_fixtures_and_full_catalog(tmp_path: Path) -> None:
     paths = build(tmp_path)
 
     workspace.provision(paths)
@@ -99,20 +99,37 @@ def test_provision_copies_fixtures_and_links_full_catalog(tmp_path: Path) -> Non
     copied = paths.workspace_dir / "input" / "sample.txt"
     assert copied.read_text(encoding="utf-8") == "sample content\n"
     skills = paths.workspace_dir / ".opencode" / "skills"
-    assert (skills / "alpha").is_symlink()
-    assert (skills / "beta").is_symlink()
-    assert (skills / "alpha").resolve() == (paths.repo_root / "skills" / "alpha").resolve()
+    for name in ("alpha", "beta"):
+        exposed = skills / name
+        source = paths.repo_root / "skills" / name
+        assert exposed.is_dir()
+        assert not exposed.is_symlink()
+        assert (exposed / "SKILL.md").read_bytes() == (source / "SKILL.md").read_bytes()
+        assert not (exposed / "SKILL.md").samefile(source / "SKILL.md")
 
 
-def test_provision_links_only_named_skills(tmp_path: Path) -> None:
+def test_provision_copies_only_named_skills(tmp_path: Path) -> None:
     case = make_case(exposure=Exposure(skill_names=("alpha",)))
     paths = build(tmp_path, case)
 
     workspace.provision(paths)
 
     skills = paths.workspace_dir / ".opencode" / "skills"
-    assert (skills / "alpha").is_symlink()
+    assert (skills / "alpha" / "SKILL.md").is_file()
+    assert not (skills / "alpha").is_symlink()
     assert not (skills / "beta").exists()
+
+
+def test_provision_excludes_nested_skill_symlinks(tmp_path: Path) -> None:
+    paths = build(tmp_path)
+    canary = tmp_path / "outside-canary.txt"
+    canary.write_text("synthetic protected material", encoding="utf-8")
+    (paths.repo_root / "skills" / "alpha" / "external.txt").symlink_to(canary)
+
+    workspace.provision(paths)
+
+    exposed = paths.exposure_dir / "alpha" / "external.txt"
+    assert not exposed.exists() and not exposed.is_symlink()
 
 
 def test_provision_rejects_unknown_skill_name(tmp_path: Path) -> None:
@@ -523,3 +540,62 @@ def test_prepare_shim_env_rejects_missing_shim_set(tmp_path: Path) -> None:
 
     with pytest.raises(workspace.WorkspaceError, match="nope"):
         workspace.prepare_shim_env(paths)
+
+
+def test_provision_excludes_top_level_skill_symlinks(tmp_path: Path) -> None:
+    paths = build(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "SKILL.md").write_text("synthetic canary", encoding="utf-8")
+    (paths.repo_root / "skills" / "alias").symlink_to(outside, target_is_directory=True)
+    workspace.provision(paths)
+    assert not (paths.exposure_dir / "alias").exists()
+
+
+def test_provision_rejects_explicit_skill_symlink(tmp_path: Path) -> None:
+    paths = build(tmp_path, make_case(exposure=Exposure(skill_names=("alias",))))
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "SKILL.md").write_text("synthetic canary", encoding="utf-8")
+    (paths.repo_root / "skills" / "alias").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(workspace.WorkspaceError):
+        workspace.provision(paths)
+
+
+def test_provision_rejects_symlinked_skills_subtree(tmp_path: Path) -> None:
+    paths = build(tmp_path, make_case(skills_tree="alias"))
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "SKILL.md").write_text("synthetic canary", encoding="utf-8")
+    (paths.repo_root / "skills" / "alias").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(workspace.WorkspaceError):
+        workspace.provision(paths)
+
+
+def test_provision_rejects_symlinked_subtree_ancestor(tmp_path: Path) -> None:
+    paths = build(tmp_path, make_case(skills_tree="alias/nested"))
+    outside = tmp_path / "outside"
+    nested = outside / "nested"
+    nested.mkdir(parents=True)
+    (nested / "SKILL.md").write_text("synthetic canary", encoding="utf-8")
+    (paths.repo_root / "skills" / "alias").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(workspace.WorkspaceError):
+        workspace.provision(paths)
+
+
+def test_provision_rejects_skill_name_traversal(tmp_path: Path) -> None:
+    paths = build(tmp_path, make_case(exposure=Exposure(skill_names=("../outside",))))
+    outside = paths.repo_root / "outside"
+    outside.mkdir()
+    (outside / "SKILL.md").write_text("synthetic canary", encoding="utf-8")
+    with pytest.raises(workspace.WorkspaceError):
+        workspace.provision(paths)
+
+
+def test_provision_rejects_skills_tree_traversal(tmp_path: Path) -> None:
+    paths = build(tmp_path, make_case(skills_tree="../outside"))
+    outside = paths.repo_root / "outside"
+    outside.mkdir()
+    (outside / "SKILL.md").write_text("synthetic canary", encoding="utf-8")
+    with pytest.raises(workspace.WorkspaceError):
+        workspace.provision(paths)

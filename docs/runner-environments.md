@@ -12,7 +12,7 @@ State trees can contain project directories such as `requirements/`. The pre-run
 
 Isolation is best-effort detective containment, not an operating-system security sandbox. Each run gets a workspace and synthetic `HOME` outside the checkout, a `git init` anchor, and pinned `PWD` and `TMPDIR`. This keeps the agent project and runtime scratch anchored inside the run workspace. The synthetic home also hides global skill directories.
 
-The workspace contains only the case fixtures, inline files, exposed skills, and any declared state tree or skill subtree. Skills are exposed through symlinks under `.opencode/skills/`. The rubric, `cases.md`, ownership matrix, `plans/`, `projects/`, and previous runs are withheld by construction and checked by pre-run and post-run guards.
+The workspace contains only the case fixtures, inline files, exposed skills, and any declared state tree or skill subtree. Skills are exposed through independent directory copies under `.opencode/skills/`. The rubric, `cases.md`, ownership matrix, `plans/`, `projects/`, and previous runs are withheld by construction and checked by pre-run and post-run guards.
 
 ## Skill routing instruction
 
