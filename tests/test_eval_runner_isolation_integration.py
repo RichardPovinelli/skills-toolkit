@@ -92,9 +92,7 @@ gateway.serve(
 
 
 def docker(*args: str, timeout: int = 120) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        [str(DOCKER), *args], capture_output=True, text=True, check=False, timeout=timeout
-    )
+    return subprocess.run([str(DOCKER), *args], capture_output=True, text=True, check=False, timeout=timeout)
 
 
 def curl(network_name: str, *args: str, timeout: int = 20) -> subprocess.CompletedProcess:
@@ -186,7 +184,7 @@ def test_isolated_network_gateway_and_egress_policy(tmp_path: Path) -> None:
         upstream_ip = docker(
             "inspect",
             "-f",
-            f"{{{{(index .NetworkSettings.Networks \"{plan.external}\").IPAddress}}}}",
+            f'{{{{(index .NetworkSettings.Networks "{plan.external}").IPAddress}}}}',
             upstream_name,
         ).stdout.strip()
         assert upstream_ip, "upstream has no address"

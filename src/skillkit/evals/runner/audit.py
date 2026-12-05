@@ -232,9 +232,7 @@ def events_from_lifecycle(path: Path) -> tuple[tuple[AuditEvent, ...], list[str]
             problems.append(f"lifecycle event {index} has no name")
             continue
         outcome = "denied" if name.endswith("failed") else "allowed"
-        events.append(
-            AuditEvent(seq=index, source=Channel.LIFECYCLE, kind="lifecycle", subject=name, outcome=outcome)
-        )
+        events.append(AuditEvent(seq=index, source=Channel.LIFECYCLE, kind="lifecycle", subject=name, outcome=outcome))
     return tuple(events), problems
 
 
@@ -367,7 +365,7 @@ def effective_capabilities() -> int:
         for line in Path("/proc/self/status").read_text(encoding="utf-8").splitlines():
             if line.startswith("CapEff:"):
                 return int(line.split()[1], 16)
-    except (OSError, ValueError, IndexError):
+    except OSError, ValueError, IndexError:
         return 0
     return 0
 

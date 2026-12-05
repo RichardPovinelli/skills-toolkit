@@ -128,9 +128,7 @@ def _reject_fetching(value: object, field_name: str = "") -> None:
     if isinstance(value, dict):
         for key, item in value.items():
             if key in FETCHING_FIELDS:
-                raise GatewayRequestError(
-                    HTTPStatus.BAD_REQUEST, f"field {key!r} requests server-side resource access"
-                )
+                raise GatewayRequestError(HTTPStatus.BAD_REQUEST, f"field {key!r} requests server-side resource access")
             _reject_fetching(item, key)
     elif isinstance(value, list):
         for item in value:
@@ -187,9 +185,7 @@ def validate_chat(payload: object, cfg: GatewayConfig) -> dict[str, object]:
         if key in payload:
             value = payload[key]
             if isinstance(value, bool) or not isinstance(value, int) or not 0 < value <= cfg.max_tokens_cap:
-                raise GatewayRequestError(
-                    HTTPStatus.BAD_REQUEST, f"{key} must be an integer within the configured cap"
-                )
+                raise GatewayRequestError(HTTPStatus.BAD_REQUEST, f"{key} must be an integer within the configured cap")
     forwarded = {
         key: value
         for key, value in payload.items()

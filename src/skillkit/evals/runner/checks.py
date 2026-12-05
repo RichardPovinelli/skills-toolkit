@@ -138,7 +138,9 @@ def _no_forbidden_reads(ctx: CheckContext, params: dict) -> list[str]:
     failures: list[str] = []
     raw_allow = params.get("allow_prose_names", ())
     allow_prose_names = (
-        frozenset(str(name) for name in raw_allow) if isinstance(raw_allow, (list, tuple, set, frozenset)) else frozenset()
+        frozenset(str(name) for name in raw_allow)
+        if isinstance(raw_allow, (list, tuple, set, frozenset))
+        else frozenset()
     )
     for path in ctx.facts.paths_touched:
         if path == ctx.run_dir or path.startswith(ctx.run_dir + "/"):

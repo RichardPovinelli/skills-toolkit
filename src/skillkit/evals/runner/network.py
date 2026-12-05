@@ -351,7 +351,8 @@ def plan_for(run_id: str) -> NetworkPlan:
     )
 
 
-def teardown(    docker: Path,
+def teardown(
+    docker: Path,
     plan: NetworkPlan,
     *,
     gateway_container: str,

@@ -131,15 +131,18 @@ def test_egress_policy_denies_by_default() -> None:
     )
 
     with pytest.raises(network.NetworkError, match="upstream"):
-        network.install_egress_policy(
-            namespace_pid=4242, upstream_ip="not-an-ip", upstream_port=0, runner=run, sudo=[]
-        )
+        network.install_egress_policy(namespace_pid=4242, upstream_ip="not-an-ip", upstream_port=0, runner=run, sudo=[])
 
 
 def test_policy_verification_fails_closed() -> None:
     good = FakeRun(
         [
-            (("iptables -S",), completed(stdout="-P OUTPUT DROP\n-A OUTPUT -d 192.168.65.254/32 -p tcp -m tcp --dport 1235 -j ACCEPT\n")),
+            (
+                ("iptables -S",),
+                completed(
+                    stdout="-P OUTPUT DROP\n-A OUTPUT -d 192.168.65.254/32 -p tcp -m tcp --dport 1235 -j ACCEPT\n"
+                ),
+            ),
             (("ip6tables -S",), completed(stdout="-P OUTPUT DROP\n")),
         ]
     )
@@ -218,7 +221,12 @@ def test_provision_rolls_back_when_rules_fail() -> None:
 def test_provision_returns_verified_handles() -> None:
     run = FakeRun(
         [
-            (("iptables -S",), completed(stdout="-P OUTPUT DROP\n-A OUTPUT -d 192.168.65.254/32 -p tcp -m tcp --dport 1235 -j ACCEPT\n")),
+            (
+                ("iptables -S",),
+                completed(
+                    stdout="-P OUTPUT DROP\n-A OUTPUT -d 192.168.65.254/32 -p tcp -m tcp --dport 1235 -j ACCEPT\n"
+                ),
+            ),
             (("ip6tables -S",), completed(stdout="-P OUTPUT DROP\n")),
             (("inspect -f",), completed(stdout="4242\n")),
         ]

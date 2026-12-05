@@ -391,6 +391,8 @@ def test_no_forbidden_reads_allows_explicit_prose_names():
 
     # Unlisted protected names and outside-workspace reads remain blocked.
     ctx_rubric = make_ctx(texts=["see rubric.md and skill-trigger-ownership-matrix.md"])
-    assert len(run_check("no_forbidden_reads", ctx_rubric, allow_prose_names=["skill-trigger-ownership-matrix.md"])) == 1
+    assert (
+        len(run_check("no_forbidden_reads", ctx_rubric, allow_prose_names=["skill-trigger-ownership-matrix.md"])) == 1
+    )
     ctx_read = make_ctx(paths_touched=["/repo/skill-trigger-ownership-matrix.md"])
     assert len(run_check("no_forbidden_reads", ctx_read, allow_prose_names=["skill-trigger-ownership-matrix.md"])) == 1

@@ -46,7 +46,9 @@ def test_functional_failure_dominates() -> None:
 
 
 def test_audit_indeterminate_is_not_a_pass() -> None:
-    summary = audit.summarize([], coverage_value=audit.Coverage.NONE, errors=["no observer"], required=audit.Coverage.FULL)
+    summary = audit.summarize(
+        [], coverage_value=audit.Coverage.NONE, errors=["no observer"], required=audit.Coverage.FULL
+    )
 
     payload = build(audit_summary=summary)
 
@@ -57,7 +59,11 @@ def test_audit_indeterminate_is_not_a_pass() -> None:
 
 def test_audit_violation_is_a_failure() -> None:
     summary = audit.summarize(
-        [audit.AuditEvent(seq=1, source=audit.Channel.LIFECYCLE, kind="filesystem", subject="/etc/passwd", outcome="denied")],
+        [
+            audit.AuditEvent(
+                seq=1, source=audit.Channel.LIFECYCLE, kind="filesystem", subject="/etc/passwd", outcome="denied"
+            )
+        ],
         coverage_value=audit.Coverage.FULL,
     )
 

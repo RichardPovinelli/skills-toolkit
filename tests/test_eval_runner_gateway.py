@@ -155,9 +155,12 @@ def test_unknown_model_is_forbidden_before_upstream() -> None:
 
 def test_allowed_request_reaches_fixed_upstream_with_clean_body() -> None:
     with Server(config()) as server:
-        body = chat(stream=False, max_tokens=16, temperature=0.2, tools=[
-            {"type": "function", "function": {"name": "read", "parameters": {"type": "object"}}}
-        ])
+        body = chat(
+            stream=False,
+            max_tokens=16,
+            temperature=0.2,
+            tools=[{"type": "function", "function": {"name": "read", "parameters": {"type": "object"}}}],
+        )
         status, headers, response = server.request(
             "POST",
             "/v1/chat/completions",

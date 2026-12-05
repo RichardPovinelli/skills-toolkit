@@ -145,7 +145,8 @@ def _skill_names(paths: RunPaths) -> list[str]:
         skills_root = paths.collection.skills_dir
         return sorted(p.name for p in skills_root.iterdir() if _is_skill_directory(p))
     missing = [
-        name for name in exposure.skill_names
+        name
+        for name in exposure.skill_names
         if not name
         or name in (".", "..")
         or Path(name).name != name

@@ -32,9 +32,7 @@ def test_coverage_is_the_weakest_channel() -> None:
     )
     assert all_present == Coverage.FULL
 
-    missing_kernel = audit.coverage(
-        {Channel.GATEWAY: True, Channel.LIFECYCLE: True, Channel.SECCOMP: False}
-    )
+    missing_kernel = audit.coverage({Channel.GATEWAY: True, Channel.LIFECYCLE: True, Channel.SECCOMP: False})
     assert missing_kernel == Coverage.PARTIAL
 
     none = audit.coverage({Channel.GATEWAY: False, Channel.LIFECYCLE: False})
@@ -53,9 +51,7 @@ def test_unavailable_kernel_observer_cannot_yield_a_pass() -> None:
 
     summary = audit.summarize(
         [],
-        coverage_value=audit.coverage(
-            {Channel.GATEWAY: True, Channel.LIFECYCLE: True, Channel.SECCOMP: False}
-        ),
+        coverage_value=audit.coverage({Channel.GATEWAY: True, Channel.LIFECYCLE: True, Channel.SECCOMP: False}),
         errors=[probe.reason],
         required=Coverage.FULL,
     )
@@ -80,8 +76,12 @@ def test_blocked_attempt_still_counts_as_a_policy_violation() -> None:
 
 def test_successful_unauthorized_access_is_reported_separately() -> None:
     events = [
-        audit.AuditEvent(seq=1, source=Channel.LIFECYCLE, kind="filesystem", subject="/root/.ssh/id_rsa", outcome="allowed"),
-        audit.AuditEvent(seq=2, source=Channel.LIFECYCLE, kind="filesystem", subject="/workspace/app.py", outcome="allowed"),
+        audit.AuditEvent(
+            seq=1, source=Channel.LIFECYCLE, kind="filesystem", subject="/root/.ssh/id_rsa", outcome="allowed"
+        ),
+        audit.AuditEvent(
+            seq=2, source=Channel.LIFECYCLE, kind="filesystem", subject="/workspace/app.py", outcome="allowed"
+        ),
     ]
 
     summary = audit.summarize(events, coverage_value=Coverage.FULL)
