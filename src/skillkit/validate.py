@@ -421,7 +421,7 @@ def validate_copilot_instructions(
     *,
     policy: ValidationPolicy | None = None,
 ) -> list[str]:
-    """Ensure the Workflow section in the harness instructions references every skill."""
+    """Ensure the harness instructions match the canonical baseline and list every skill."""
     policy = policy if policy is not None else ValidationPolicy()
     if policy.copilot_instructions is None:
         return []
@@ -430,11 +430,24 @@ def validate_copilot_instructions(
         text = path.read_text()
     except OSError as error:
         return [f"{path}: cannot read copilot instructions: {error}"]
+    errors: list[str] = []
+    # Copilot reads this file directly and does not expand file imports, so it
+    # must carry the same bytes as the canonical AGENTS.md every other host
+    # reads. Two hand-maintained copies would drift apart silently.
+    canonical = root / "AGENTS.md"
+    if canonical.is_file():
+        try:
+            if canonical.read_bytes() != path.read_bytes():
+                errors.append(
+                    f"{path}: must be byte-identical to {canonical}; regenerate the copy instead of editing it"
+                )
+        except OSError as error:
+            errors.append(f"{canonical}: cannot compare canonical instructions: {error}")
     section = re.search(r"^## Workflow\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
     if section is None:
-        return [f"{path}: missing '## Workflow' section"]
+        errors.append(f"{path}: missing '## Workflow' section")
+        return errors
     referenced = frozenset(MATRIX_SKILL.findall(section.group(1)))
-    errors: list[str] = []
     for missing in sorted(skill_names - referenced):
         errors.append(f"{path}: Workflow section does not reference skill {missing!r}")
     return errors

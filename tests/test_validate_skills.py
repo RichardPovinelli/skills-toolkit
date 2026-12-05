@@ -402,6 +402,24 @@ def test_copilot_instructions_requires_all_discovered_skills(
     assert validate.validate_copilot_instructions(frozenset({"example", "second"}), workspace.root) == []
 
 
+def test_copilot_instructions_must_match_the_canonical_agents_file(
+    workspace: _Workspace,
+) -> None:
+    instructions = workspace.root / ".github" / "copilot-instructions.md"
+    instructions.parent.mkdir(parents=True)
+    canonical = workspace.root / "AGENTS.md"
+    body = "## Workflow\n- **Example** → load `example`\n"
+    canonical.write_text(body)
+    instructions.write_text(body)
+
+    assert validate.validate_copilot_instructions(frozenset({"example"}), workspace.root) == []
+
+    instructions.write_text(body + "\nA drifted second copy.\n")
+
+    errors = validate.validate_copilot_instructions(frozenset({"example"}), workspace.root)
+    assert any("must be byte-identical to" in error for error in errors)
+
+
 def test_policy_can_relax_collection_specific_rules(workspace: _Workspace) -> None:
     workspace.write_skill("name: example\ndescription: Review an example", "# Example\n\nText\n")
     strict_errors, _ = validate.validate_skill(workspace.skill)
