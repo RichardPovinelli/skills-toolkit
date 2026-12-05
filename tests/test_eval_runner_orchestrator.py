@@ -544,3 +544,49 @@ def test_run_case_without_shims_leaves_path_unchanged(tmp_path):
     assert seen["env"]["PATH"] == os.environ["PATH"]
     meta = json.loads((tmp_path / "runs" / "RNS" / "metadata.json").read_text(encoding="utf-8"))
     assert "shims" not in meta
+
+
+def test_verdict_json_separates_dimensions_and_never_claims_unreviewed_pass(tmp_path):
+    repo = make_repo(tmp_path)
+    write_case(repo)
+
+    result = orchestrator.run_case(
+        "B98",
+        repo,
+        tmp_path / "runs",
+        run_id="R-VERDICT",
+        execute=make_executor([skill_line()]),
+        agent_root=tmp_path / "agent",
+    )
+
+    payload = json.loads((result.run_dir / "verdict.json").read_text(encoding="utf-8"))
+    assert payload["schema_version"] == "2"
+    assert payload["dimensions"]["functional"] == "PASS"
+    assert payload["dimensions"]["isolation"] == "UNVERIFIED"
+    assert payload["dimensions"]["semantic"] == "NOT_REVIEWED"
+    assert payload["overall"] != "PASS"
+    assert payload["not_reviewed"] is True
+    assert payload["provenance"]["containment"] == "detective"
+
+
+def test_verdict_records_isolated_controls_and_indeterminate_audit(tmp_path):
+    repo = make_repo(tmp_path)
+    write_case(repo)
+
+    result = orchestrator.run_case(
+        "B98",
+        repo,
+        tmp_path / "runs",
+        run_id="R-ISOLATED",
+        execute=make_executor([skill_line()]),
+        agent_root=tmp_path / "agent",
+        isolated=True,
+        image_reference="skillkit-eval@sha256:" + "a" * 64,
+    )
+
+    payload = json.loads((result.run_dir / "verdict.json").read_text(encoding="utf-8"))
+    assert payload["dimensions"]["isolation"] == "PASS"
+    assert "cap-drop=ALL" in payload["controls"]
+    assert payload["provenance"]["image"].startswith("skillkit-eval@sha256:")
+    assert payload["dimensions"]["audit"] == "INDETERMINATE"
+    assert payload["overall"] == "INDETERMINATE"

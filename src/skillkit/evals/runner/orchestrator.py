@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from skillkit.evals.runner import (
+    audit,
     batch,
     checks,
     driver,
@@ -23,6 +24,7 @@ from skillkit.evals.runner import (
     model_selection,
     spec,
     transcript,
+    verdict,
     workspace,
 )
 from skillkit.evals.runner.layout import CollectionLayout
@@ -72,6 +74,8 @@ def run_case(
     model_reason: str = "",
     layout: CollectionLayout | None = None,
     shims_root: Path | None = None,
+    isolated: bool = False,
+    image_reference: str = "",
 ) -> RunResult:
     """Load, isolate, execute, and check one case; never mutates the repo."""
     collection = layout if layout is not None else CollectionLayout.from_root(Path(repo_root))
@@ -180,6 +184,8 @@ def run_case(
             model_reason=selection_reason,
             turns=turns,
             turn_info=turn_info,
+            isolated=isolated,
+            image_reference=image_reference,
         )
     if crash is not None:
         raise crash
@@ -270,6 +276,8 @@ def _write_artifacts(
     model_reason: str,
     turns: list[dict] | None = None,
     turn_info: dict | None = None,
+    isolated: bool = False,
+    image_reference: str = "",
 ) -> None:
     ctx = checks.CheckContext(
         facts=facts,
@@ -286,6 +294,13 @@ def _write_artifacts(
     _touch_if_missing(paths.run_dir / "stderr.log")
     (paths.run_dir / "conversation.log").write_text(transcript.render_conversation_log(facts), encoding="utf-8")
     _write_json(paths.run_dir / "prechecks.json", prechecks)
+    _write_verdict(
+        paths,
+        case,
+        prechecks,
+        isolated=isolated,
+        image_reference=image_reference,
+    )
     if turns is not None:
         _write_json(paths.run_dir / "turns.json", turns)
     meta = metadata.build_metadata(
@@ -311,8 +326,8 @@ def _failure_list(case: CaseSpec, results: list[driver.DriverResult], ctx: check
             failures.append(f"turn {index} timed out after {case.timeout_s}s")
         elif result.exit_code not in (0, None):
             failures.append(f"turn {index}: agent process exited with code {result.exit_code}")
-    for name, verdict in checks.evaluate(case.checks, ctx).items():
-        failures.extend(f"{name}: {f}" for f in verdict["failures"])
+    for name, result_verdict in checks.evaluate(case.checks, ctx).items():
+        failures.extend(f"{name}: {f}" for f in result_verdict["failures"])
     return failures
 
 
@@ -325,6 +340,84 @@ def _write_guard_marker(paths: workspace.RunPaths, err: Exception) -> None:
         )
     except OSError:
         pass
+
+
+def _write_verdict(
+    paths: workspace.RunPaths,
+    case: CaseSpec,
+    prechecks: dict,
+    *,
+    isolated: bool,
+    image_reference: str,
+) -> None:
+    """Write the additive multi-dimension verdict; never claim an unreviewed pass."""
+    functional = verdict.Status.PASS
+    if any(not entry.get("passed", False) for entry in prechecks.values()):
+        functional = verdict.Status.FAIL
+    summary = _audit_summary(paths)
+    controls = (
+        (
+            "cap-drop=ALL",
+            "no-new-privileges",
+            "read-only-rootfs",
+            "network=internal-only",
+            "mounts=allowlisted",
+        )
+        if isolated
+        else ()
+    )
+    payload = verdict.build_verdict(
+        case_id=case.case_id,
+        functional=functional,
+        isolation=verdict.Status.PASS if isolated else verdict.Status.UNVERIFIED,
+        audit_summary=summary,
+        semantic_reviewed=False,
+        semantic=verdict.Status.NOT_REVIEWED,
+        controls=controls,
+        provenance={
+            "image": image_reference,
+            "model": case.model,
+            "policy": verdict.SCHEMA_VERSION,
+            "containment": "os-enforced" if isolated else "detective",
+        },
+    )
+    _write_json(paths.run_dir / "verdict.json", payload)
+
+
+def _audit_summary(paths: workspace.RunPaths) -> audit.Summary:
+    """Summarize only controller-side channels; missing coverage stays indeterminate."""
+    events: list[audit.AuditEvent] = []
+    problems: list[str] = []
+    lifecycle_log = paths.run_dir / "container.log"
+    gateway_log = paths.run_dir / "gateway.log"
+    channels = {
+        audit.Channel.LIFECYCLE: lifecycle_log.exists(),
+        audit.Channel.GATEWAY: gateway_log.exists(),
+        audit.Channel.SECCOMP: False,
+    }
+    if lifecycle_log.exists():
+        found, found_problems = audit.events_from_lifecycle(lifecycle_log)
+        events.extend(found)
+        problems.extend(found_problems)
+    if gateway_log.exists():
+        found, found_problems = audit.events_from_gateway(gateway_log)
+        events.extend(found)
+        problems.extend(found_problems)
+    observer = audit.probe_observer(
+        read_capabilities=audit.effective_capabilities,
+        kernel_actions=audit.kernel_seccomp_actions,
+        kmsg_readable=audit.kmsg_readable,
+        audit_tools_present=audit.audit_tools_present,
+    )
+    if observer.available:
+        channels[audit.Channel.SECCOMP] = True
+    return audit.summarize(
+        events,
+        coverage_value=audit.coverage(channels),
+        errors=problems,
+        required=audit.Coverage.FULL,
+        observer=observer,
+    )
 
 
 def _touch_if_missing(path: Path) -> None:

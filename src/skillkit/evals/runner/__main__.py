@@ -182,6 +182,7 @@ def main(argv: list[str] | None = None, repo_root: Path | None = None) -> int:
             skip_review=args.skip_review,
             shims_root=args.shims_root,
             execute=executor,
+            image_reference=args.image or "",
         )
     return _run_batch(
         case_ids,
@@ -193,6 +194,7 @@ def main(argv: list[str] | None = None, repo_root: Path | None = None) -> int:
         skip_review=args.skip_review,
         shims_root=args.shims_root,
         execute=executor,
+        image_reference=args.image or "",
     )
 
 
@@ -261,8 +263,12 @@ def _run_single(
     skip_review: bool = False,
     shims_root: Path | None = None,
     execute=None,
+    image_reference: str = "",
 ) -> int:
     extra = {"execute": execute} if execute is not None else {}
+    if execute is not None:
+        extra["isolated"] = True
+        extra["image_reference"] = image_reference
     try:
         result = orchestrator.run_case(
             case_id,
@@ -303,9 +309,13 @@ def _run_batch(
     skip_review: bool = False,
     shims_root: Path | None = None,
     execute=None,
+    image_reference: str = "",
 ) -> int:
     started_central = batch.central_iso()
     extra = {"execute": execute} if execute is not None else {}
+    if execute is not None:
+        extra["isolated"] = True
+        extra["image_reference"] = image_reference
     run_one = partial(
         orchestrator.run_case,
         default_model=default_model,

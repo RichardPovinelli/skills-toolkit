@@ -12,6 +12,7 @@ policy beside them.
 | --- | --- |
 | `skillkit-validate` | Structural and ownership checks for a skill collection: frontmatter, heading contract, link integrity, line limits, ownership matrix, plugin manifests, README inventory, and harness instructions |
 | `skillkit-evals` | One-shot behavioral evaluation of a case through `opencode run --format json --standalone`, with isolated workspaces, scripted turns, simulated tool environments, mechanical checks, and a generated review brief |
+| `skillkit-isolation-network` | Provisions and verifies a dedicated internal network, hardened inference gateway, and default-deny egress policy, and tears them down |
 
 Both are collection-agnostic. Paths are supplied by the caller; nothing is
 derived from where this package is installed.
@@ -107,7 +108,13 @@ skillkit-evals --all --collection .       # every case, resumable
 Host execution remains the default. `--isolate` runs each turn in a hardened
 container instead, and requires `--image`, `--expected-image-id`, and
 `--network`; `--docker` selects the trusted Docker client. See
-[`docs/runner-environments.md`](docs/runner-environments.md).
+[`docs/runner-environments.md`](docs/runner-environments.md) and the
+[isolation architecture and threat model](docs/isolation.md).
+
+Every run also writes `verdict.json`, which reports functional, isolation, audit,
+and semantic outcomes separately. Its `overall` value is the weakest dimension,
+so `--skip-review` never yields a pass and missing audit coverage is reported as
+`INDETERMINATE`.
 
 Runs prefer a local model and fall back to a hosted free model; the chosen model
 and the reason are printed and recorded in `report.json` and `metadata.json`.
@@ -116,7 +123,8 @@ Each run's `metadata.json` also records the collection's git revision and the
 
 Case authoring, the runner environment, and grading practice are documented in
 [`docs/case-authoring.md`](docs/case-authoring.md),
-[`docs/runner-environments.md`](docs/runner-environments.md), and
+[`docs/runner-environments.md`](docs/runner-environments.md),
+[`docs/isolation.md`](docs/isolation.md), and
 [`docs/grading-sessions.md`](docs/grading-sessions.md).
 
 ## Development
