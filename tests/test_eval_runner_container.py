@@ -9,12 +9,13 @@ from __future__ import annotations
 import json
 import subprocess
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from skillkit.evals.runner import container
+from skillkit.evals.runner import container, sandbox
 from skillkit.evals.runner.container import ContainerError, DockerClient
 from skillkit.evals.runner.isolation import (
     BindMount,
@@ -308,6 +309,10 @@ def test_session_and_prompt_are_baked_at_create(tmp_path: Path) -> None:
     assert start == ["start", "-a", CONTAINER_ID]
 
 
+def no_chown(path: Path, uid: int, gid: int) -> None:
+    """Tests run unprivileged, so ownership stays with the test process."""
+
+
 def make_container_executor(tmp_path: Path, fake: FakeDocker):
     return container.make_executor(
         image=ImageRef(repository="skillkit-eval", tag="0.1.0"),
@@ -315,6 +320,7 @@ def make_container_executor(tmp_path: Path, fake: FakeDocker):
         network="skillkit-internal-7617",
         docker=DOCKER,
         client_env={"PATH": "/usr/bin:/bin"},
+        prepare=partial(sandbox.prepare_mounts, chown=no_chown),
         runner=fake,
     )
 
@@ -421,3 +427,38 @@ def test_parse_image_reference() -> None:
     for bad in ("", ":tag", "repo:", "repo@", "Repo:Tag", "repo:tag:extra", "repo with space"):
         with pytest.raises(ContainerError, match="image reference"):
             container.parse_image(bad)
+
+
+def test_turn_collects_artifacts_after_removal(tmp_path: Path) -> None:
+    config = make_config(tmp_path)
+    workspace = Path(config.mounts[0].source)
+    (workspace / "result.txt").write_text("done\n", encoding="utf-8")
+    fake = FakeDocker(full_handlers())
+    evidence = tmp_path / "evidence"
+
+    container.run_turn(
+        make_client(fake),
+        config,
+        prompt="p",
+        events_path=evidence / "events.jsonl",
+        stderr_path=evidence / "stderr.log",
+        timeout_s=10,
+        collect_into=evidence / "artifacts",
+    )
+
+    assert fake.subcommands()[-1] == "rm"
+    collected = evidence / "artifacts" / "result.txt"
+    assert collected.read_text(encoding="utf-8") == "done\n"
+    manifest = json.loads((evidence / "artifacts" / "manifest.json").read_text(encoding="utf-8"))
+    assert [entry["path"] for entry in manifest["entries"]] == ["result.txt"]
+
+    with pytest.raises(container.ContainerError, match="evidence"):
+        container.run_turn(
+            make_client(FakeDocker(full_handlers())),
+            config,
+            prompt="p",
+            events_path=evidence / "events2.jsonl",
+            stderr_path=evidence / "stderr2.log",
+            timeout_s=10,
+            collect_into=workspace / "artifacts",
+        )

@@ -19,10 +19,11 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from skillkit.evals.runner import isolation
+from skillkit.evals.runner import artifacts, isolation, sandbox
 from skillkit.evals.runner.driver import DriverResult
 from skillkit.evals.runner.isolation import (
     BUILTIN_NETWORKS,
+    BindMount,
     DockerRuntime,
     ImageRef,
     IsolationConfig,
@@ -129,11 +130,19 @@ def run_turn(
     timeout_s: int,
     append_events: bool = False,
     log_path: Path | None = None,
+    collect_into: Path | None = None,
 ) -> DriverResult:
-    """Verify, create, attach, inspect, and remove one evaluator container."""
+    """Verify, create, attach, inspect, remove, and optionally collect artifacts."""
     verify_image(client, config)
     verify_network(client, config.network)
+    if collect_into is not None:
+        try:
+            sandbox.assert_evidence_disjoint(collect_into, config.mounts)
+        except sandbox.SandboxError as err:
+            raise ContainerError(str(err)) from err
     container_id = create_container(client, config, prompt, log_path=log_path)
+    timed_out = False
+    exit_code: int | None = None
     try:
         exit_code = start_and_stream(
             client,
@@ -145,12 +154,28 @@ def run_turn(
             log_path=log_path,
         )
     except subprocess.TimeoutExpired:
+        timed_out = True
         kill_container(client, container_id, log_path=log_path)
+    finally:
+        if not timed_out:
+            inspect_exit_code(client, container_id, log_path=log_path)
         remove_container(client, container_id, log_path=log_path)
+        _finish_evidence(config, collect_into, log_path=log_path)
+    if timed_out:
         return DriverResult(exit_code=None, timed_out=True)
-    inspect_exit_code(client, container_id, log_path=log_path)
-    remove_container(client, container_id, log_path=log_path)
+    assert exit_code is not None
     return DriverResult(exit_code=exit_code, timed_out=False)
+
+
+def _finish_evidence(config: IsolationConfig, collect_into: Path | None, *, log_path: Path | None = None) -> None:
+    """Collect artifacts only after the container is removed, so no writer races."""
+    if collect_into is None:
+        return
+    try:
+        workspace = sandbox.to_host("/workspace", config.mounts)
+        artifacts.collect(workspace, collect_into)
+    except (sandbox.SandboxError, OSError) as err:
+        record(log_path, "collect-failed", str(err))
 
 
 def record(log_path: Path | None, event: str, detail: str = "") -> None:
@@ -271,14 +296,18 @@ def make_executor(
     client_env: Mapping[str, str] | None = None,
     resources: isolation.ResourceLimits | None = None,
     tmpfs: isolation.TmpfsMount | None = None,
+    prepare: Callable[[Path], tuple[BindMount, ...]] | None = None,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ):
     """Build an ``execute(**kwargs)`` callable that runs each turn in a container.
 
     The signature matches :func:`skillkit.evals.runner.driver.run_opencode`, so
     the orchestrator can select this executor without changing its contract.
+    ``prepare`` provisions the disposable mount sources; the default hands them
+    to the evaluator account and refuses unsafe layouts.
     """
     runtime = default_runtime(docker)
+    prepare_mounts = prepare if prepare is not None else sandbox.prepare_mounts
     base_env = dict(client_env if client_env is not None else os.environ)
     docker_env = isolation.docker_client_env(runtime, base_env)
     client = DockerClient(executable=docker, env=docker_env, runner=runner)
@@ -296,6 +325,18 @@ def make_executor(
         session_id: str | None = None,
         append_events: bool = False,
     ) -> DriverResult:
+        cwd = Path(cwd)
+        events_path = Path(events_path)
+        try:
+            mounts = prepare_mounts(cwd.parent)
+            sandbox.validate_topology(mounts)
+            sandbox.assert_evidence_disjoint(events_path.parent, mounts)
+            mounted_home = sandbox.to_host("/home/evaluator", mounts)
+        except sandbox.SandboxError as err:
+            raise ContainerError(str(err)) from err
+        home_value = env.get("HOME")
+        if not home_value or Path(home_value).resolve() != mounted_home.resolve():
+            raise ContainerError(f"the run environment must provide the synthetic HOME {mounted_home}")
         config = _config_for_turn(
             image=image,
             expected_image_id=expected_image_id,
@@ -303,10 +344,11 @@ def make_executor(
             runtime=runtime,
             resources=resources or isolation.ResourceLimits(),
             tmpfs=tmpfs or isolation.TmpfsMount(),
+            mounts=mounts,
             model=model,
-            cwd=Path(cwd),
+            cwd=cwd,
             host_env=env,
-            events_path=Path(events_path),
+            events_path=events_path,
             timeout_s=timeout_s,
             session_id=session_id,
             turn=next(counter),
@@ -315,11 +357,12 @@ def make_executor(
             client,
             config,
             prompt=prompt,
-            events_path=Path(events_path),
+            events_path=events_path,
             stderr_path=Path(stderr_path),
             timeout_s=timeout_s,
             append_events=append_events,
-            log_path=Path(events_path).parent / "container.log",
+            log_path=events_path.parent / "container.log",
+            collect_into=events_path.parent / "artifacts",
         )
 
     return execute
@@ -333,6 +376,7 @@ def _config_for_turn(
     runtime: DockerRuntime,
     resources: isolation.ResourceLimits,
     tmpfs: isolation.TmpfsMount,
+    mounts: tuple[BindMount, ...],
     model: str,
     cwd: Path,
     host_env: Mapping[str, str],
@@ -341,36 +385,23 @@ def _config_for_turn(
     session_id: str | None,
     turn: int,
 ) -> IsolationConfig:
-    """Derive one turn's validated container configuration from run paths."""
+    """Derive one turn's validated container configuration from prepared mounts."""
     if "SHIM_STATE" in host_env or "SHIM_BIN" in host_env:
         raise ContainerError(
             "simulated tool environments are not supported in container mode yet; "
             "run this case on the host executor or provision container shims first"
         )
-    home_value = host_env.get("HOME")
-    if not home_value:
-        raise ContainerError("the run environment must provide a synthetic HOME")
-    home = Path(home_value)
     run_root = cwd.parent
-    if home.parent != run_root:
-        raise ContainerError(f"synthetic HOME {home} does not share the run root with {cwd}")
     provider, _, name = model.partition("/")
     if not provider or not name:
         raise ContainerError(f"model must be provider/model, got {model!r}")
     run_id = events_path.parent.name
-    skills = cwd / ".opencode" / "skills"
-    config_dir = home / ".config" / "opencode"
     config = IsolationConfig(
         mode=isolation.IsolationMode.CONTAINER,
         image=image,
         runtime=runtime,
         network=network,
-        mounts=(
-            isolation.BindMount(cwd, "/workspace"),
-            isolation.BindMount(home, "/home/evaluator"),
-            isolation.BindMount(skills, "/workspace/.opencode/skills", read_only=True),
-            isolation.BindMount(config_dir, "/home/evaluator/.config/opencode", read_only=True),
-        ),
+        mounts=mounts,
         trusted_roots=(run_root,),
         model=isolation.ModelRef(provider=provider, name=name),
         name=_container_name(run_id, turn),

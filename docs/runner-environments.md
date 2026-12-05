@@ -22,6 +22,12 @@ Before any container exists, the controller verifies the image content ID and co
 
 Container mode currently fails closed for case `shims`: the host PATH mirror is not portable, so shim cases must run on the host executor until container shims are provisioned. The review subprocess remains a host process, but it now receives an allowlisted environment that drops credentials, proxy settings, and agent sockets.
 
+### Synthetic tree and artifact boundary
+
+The controller creates the disposable mount sources and, before every turn, hands the writable workspace and synthetic home to the evaluator account. Ownership is applied with an `lstat`-based walk that never follows a symlink and aborts on a special file, so a hostile entry cannot redirect the change outside the sandbox. The read-only skill and provider-config trees keep controller ownership, and the topology check rejects a read-only mount that contains a writable destination or a nested mount source outside its parent. Applying ownership requires privilege: run the controller as a user that can set file ownership on the sandbox (for example with `CAP_CHOWN` or a scoped ACL) or the run fails before any container exists.
+
+After the container is removed, the workspace is copied into `<run-dir>/artifacts` with a `manifest.json` recording each relative path, size, mode, and SHA-256. Collection opens files with `O_NOFOLLOW`, skips symlinks and special files instead of reading them, skips a workspace file named `manifest.json` so the agent cannot forge the manifest, and stops at hard file-count and byte caps. The evidence directory is validated to be disjoint from every mount source in both directions, so graded material and agent-writable paths cannot cross. A collection failure is logged and never fails the run.
+
 ## Skill routing instruction
 
 Full-catalog runs receive one generic instruction in
