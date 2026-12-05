@@ -60,6 +60,35 @@ def make_executor(lines=(), result: DriverResult | None = None):
     return execute
 
 
+def test_run_case_does_not_inherit_ambient_credentials(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    write_case(repo)
+    monkeypatch.setenv("SKILLKIT_TEST_SECRET", "synthetic-canary")
+    monkeypatch.setenv("SSH_AUTH_SOCK", "/synthetic/agent.sock")
+    monkeypatch.setenv("GITHUB_TOKEN", "synthetic-token")
+    seen = {}
+
+    def execute(**kwargs):
+        seen.update(kwargs["env"])
+        return make_executor([skill_line()])(**kwargs)
+
+    result = orchestrator.run_case(
+        "B98",
+        repo,
+        tmp_path / "runs",
+        run_id="R-ENV",
+        execute=execute,
+        agent_root=tmp_path / "agent",
+    )
+
+    assert result.outcome == "PASS"
+    assert "SKILLKIT_TEST_SECRET" not in seen
+    assert "SSH_AUTH_SOCK" not in seen
+    assert "GITHUB_TOKEN" not in seen
+    assert seen["HOME"] == str(tmp_path / "agent" / "R-ENV" / "home")
+    assert seen["PWD"] == str(tmp_path / "agent" / "R-ENV" / "workspace")
+
+
 def test_run_case_passes_and_writes_all_artifacts(tmp_path):
     repo = make_repo(tmp_path)
     write_case(repo)

@@ -133,7 +133,7 @@ def run_case(
                 prompt=delivered,
                 model=case.model,
                 cwd=paths.workspace_dir,
-                env={**os.environ, **workspace.home_env(paths), **(shim_env or {})},
+                env={"PATH": os.environ.get("PATH", os.defpath), **workspace.home_env(paths), **(shim_env or {})},
                 events_path=events_path,
                 stderr_path=paths.run_dir / "stderr.log",
                 timeout_s=case.timeout_s,
