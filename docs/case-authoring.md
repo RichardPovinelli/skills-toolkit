@@ -1,6 +1,6 @@
 # Case Authoring and Spec Format
 
-For evaluation operation, run instructions, batching, and evidence review, see the [eval developer manual](README.md). For the collection overview and installation, see the [top-level README](../../README.md).
+For evaluation operation, run instructions, batching, and evidence review, see the [eval developer manual](../../README.md). For the collection overview and installation, see the [top-level README](../../README.md).
 
 ## Sources of Truth
 
