@@ -22,6 +22,7 @@ from pathlib import Path
 
 from skillkit.evals.runner import (
     batch,
+    container,
     model_selection,
     orchestrator,
     review,
@@ -103,10 +104,35 @@ def main(argv: list[str] | None = None, repo_root: Path | None = None) -> int:
         action="store_true",
         help="return after evaluation without generating the model review brief",
     )
+    parser.add_argument(
+        "--isolate",
+        action="store_true",
+        help="run each turn in a hardened container instead of a host subprocess",
+    )
+    parser.add_argument("--image", default=None, help="evaluator image reference for --isolate")
+    parser.add_argument(
+        "--expected-image-id",
+        dest="expected_image_id",
+        default=None,
+        help="content ID the evaluator image must resolve to for --isolate",
+    )
+    parser.add_argument("--network", default=None, help="dedicated internal network for --isolate")
+    parser.add_argument(
+        "--docker",
+        type=Path,
+        default=Path("/usr/bin/docker"),
+        help="trusted Docker client used for --isolate",
+    )
     args = parser.parse_args(argv)
 
     layout = _layout_from_args(args, repo_root)
     runs_dir = layout.runs_dir
+
+    try:
+        executor = _isolated_executor(args)
+    except container.ContainerError as err:
+        print(f"ERROR: {err}", file=sys.stderr)
+        return 2
 
     if args.list_cases:
         discovered = sorted(p.stem for p in layout.cases_dir.glob("*.toml"))
@@ -155,6 +181,7 @@ def main(argv: list[str] | None = None, repo_root: Path | None = None) -> int:
             model_reason=choice.reason,
             skip_review=args.skip_review,
             shims_root=args.shims_root,
+            execute=executor,
         )
     return _run_batch(
         case_ids,
@@ -165,6 +192,30 @@ def main(argv: list[str] | None = None, repo_root: Path | None = None) -> int:
         model_reason=choice.reason,
         skip_review=args.skip_review,
         shims_root=args.shims_root,
+        execute=executor,
+    )
+
+
+def _isolated_executor(args: argparse.Namespace):
+    """Build the container executor when ``--isolate`` is requested, else ``None``."""
+    provided = {
+        "--image": args.image,
+        "--expected-image-id": args.expected_image_id,
+        "--network": args.network,
+    }
+    if not args.isolate:
+        supplied = [name for name, value in provided.items() if value]
+        if supplied:
+            raise container.ContainerError(f"{', '.join(supplied)} require --isolate; host execution is unchanged")
+        return None
+    missing = [name for name, value in provided.items() if not value]
+    if missing:
+        raise container.ContainerError(f"--isolate requires {', '.join(missing)}")
+    return container.make_executor(
+        image=container.parse_image(args.image),
+        expected_image_id=args.expected_image_id,
+        network=args.network,
+        docker=args.docker,
     )
 
 
@@ -209,7 +260,9 @@ def _run_single(
     model_reason: str,
     skip_review: bool = False,
     shims_root: Path | None = None,
+    execute=None,
 ) -> int:
+    extra = {"execute": execute} if execute is not None else {}
     try:
         result = orchestrator.run_case(
             case_id,
@@ -219,12 +272,16 @@ def _run_single(
             model_reason=model_reason,
             layout=layout,
             shims_root=shims_root,
+            **extra,
         )
     except spec.SpecError as err:
         print(f"ERROR: unknown or invalid case: {err}", file=sys.stderr)
         return 2
     except workspace.WorkspaceError as err:
         print(f"{case_id}: GUARD-FAIL {err}", file=sys.stderr)
+        return 2
+    except container.ContainerError as err:
+        print(f"{case_id}: INFRA-FAIL {err}", file=sys.stderr)
         return 2
 
     print(f"{result.case_id}: {result.outcome} {result.run_dir}")
@@ -245,14 +302,17 @@ def _run_batch(
     model_reason: str,
     skip_review: bool = False,
     shims_root: Path | None = None,
+    execute=None,
 ) -> int:
     started_central = batch.central_iso()
+    extra = {"execute": execute} if execute is not None else {}
     run_one = partial(
         orchestrator.run_case,
         default_model=default_model,
         model_reason=model_reason,
         layout=layout,
         shims_root=shims_root,
+        **extra,
     )
     entries = batch.run_batch(case_ids, layout.root, runs_dir, force=force, run_one=run_one)
     for entry in entries:

@@ -227,13 +227,9 @@ class IsolationConfig:
 
 def _validate(config: IsolationConfig) -> IsolationConfig:
     if config.mode is not IsolationMode.CONTAINER:
-        raise IsolationError(
-            f"mode {config.mode} is an explicit unsafe legacy path and has no container command"
-        )
+        raise IsolationError(f"mode {config.mode} is an explicit unsafe legacy path and has no container command")
     if not config.image.digest and not config.expected_image_id:
-        raise IsolationError(
-            "evaluator image must be pinned by digest or verified by expected image ID"
-        )
+        raise IsolationError("evaluator image must be pinned by digest or verified by expected image ID")
     _validate_runtime(config.runtime)
     _validate_network(config.network)
     _validate_model(config.model)
@@ -280,9 +276,7 @@ def _validate_resources(resources: ResourceLimits) -> ResourceLimits:
         raise IsolationError(f"resource cpu limit must be a number: {resources.cpus!r}")
     if not CPUS_MIN <= resources.cpus <= CPUS_MAX:
         raise IsolationError(f"resource cpu limit is outside {CPUS_MIN}..{CPUS_MAX}: {resources.cpus}")
-    _, canonical_memory = _parse_size(
-        resources.memory, MEMORY_MIN_BYTES, MEMORY_MAX_BYTES, "resource memory"
-    )
+    _, canonical_memory = _parse_size(resources.memory, MEMORY_MIN_BYTES, MEMORY_MAX_BYTES, "resource memory")
     if canonical_memory != resources.memory:
         return replace(resources, memory=canonical_memory)
     return resources
@@ -292,9 +286,7 @@ def _validate_timeout(timeout_s: int) -> None:
     if isinstance(timeout_s, bool) or not isinstance(timeout_s, int):
         raise IsolationError(f"timeout must be an integer number of seconds: {timeout_s!r}")
     if not TIMEOUT_MIN_S <= timeout_s <= TIMEOUT_MAX_S:
-        raise IsolationError(
-            f"timeout is outside {TIMEOUT_MIN_S}..{TIMEOUT_MAX_S} seconds: {timeout_s}"
-        )
+        raise IsolationError(f"timeout is outside {TIMEOUT_MIN_S}..{TIMEOUT_MAX_S} seconds: {timeout_s}")
 
 
 def _parse_size(value: str, minimum: int, maximum: int, label: str) -> tuple[int, str]:
@@ -430,9 +422,7 @@ def _validate_runtime(runtime: DockerRuntime) -> None:
     if not resolved.is_file() or str(resolved.parent) not in TRUSTED_DOCKER_DIRS:
         raise IsolationError(f"Docker executable is not in a trusted directory: {executable}")
     if not runtime.host.startswith("unix:///"):
-        raise IsolationError(
-            f"Docker host must be a local unix socket, not a network endpoint: {runtime.host}"
-        )
+        raise IsolationError(f"Docker host must be a local unix socket, not a network endpoint: {runtime.host}")
 
 
 def docker_client_env(
@@ -480,14 +470,19 @@ def assert_safe_argv(argv: list[str]) -> None:
 
 
 def build_evaluator_argv(config: IsolationConfig, prompt: str) -> list[str]:
-    """Return the hardened ``docker run`` argument vector for one turn."""
+    """Return the full hardened Docker client vector, ``--host`` and all."""
+    args = build_evaluator_args(config, prompt)
+    return [str(config.runtime.executable), "--host", config.runtime.host, *args]
+
+
+def build_evaluator_args(config: IsolationConfig, prompt: str, *, subcommand: str = "run") -> list[str]:
+    """Return the hardened Docker subcommand and its arguments for one turn."""
+    if subcommand not in {"run", "create"}:
+        raise IsolationError(f"unsupported Docker subcommand for the evaluator: {subcommand!r}")
     _validate_prompt(prompt)
     config = config.validated()
     argv = [
-        str(config.runtime.executable),
-        "--host",
-        config.runtime.host,
-        "run",
+        subcommand,
         "--pull=never",
         "--name",
         config.name,

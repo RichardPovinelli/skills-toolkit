@@ -104,6 +104,11 @@ skillkit-evals --all --collection .       # every case, resumable
 `--shims-root`, `--model`, `--no-local-fallback`, `--skip-review`, and
 `--force`.
 
+Host execution remains the default. `--isolate` runs each turn in a hardened
+container instead, and requires `--image`, `--expected-image-id`, and
+`--network`; `--docker` selects the trusted Docker client. See
+[`docs/runner-environments.md`](docs/runner-environments.md).
+
 Runs prefer a local model and fall back to a hosted free model; the chosen model
 and the reason are printed and recorded in `report.json` and `metadata.json`.
 Each run's `metadata.json` also records the collection's git revision and the

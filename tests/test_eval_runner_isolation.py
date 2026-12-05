@@ -172,13 +172,9 @@ def test_docker_runtime_must_be_trusted(tmp_path: Path) -> None:
     impostor.write_text("#!/bin/sh\n", encoding="utf-8")
 
     with pytest.raises(IsolationError, match="Docker executable"):
-        isolation.build_evaluator_argv(
-            make_config(tmp_path, runtime=DockerRuntime(executable=Path("docker"))), "p"
-        )
+        isolation.build_evaluator_argv(make_config(tmp_path, runtime=DockerRuntime(executable=Path("docker"))), "p")
     with pytest.raises(IsolationError, match="Docker executable"):
-        isolation.build_evaluator_argv(
-            make_config(tmp_path, runtime=DockerRuntime(executable=impostor)), "p"
-        )
+        isolation.build_evaluator_argv(make_config(tmp_path, runtime=DockerRuntime(executable=impostor)), "p")
     with pytest.raises(IsolationError, match="Docker host"):
         isolation.build_evaluator_argv(
             make_config(tmp_path, runtime=DockerRuntime(executable=Path(DOCKER), host="tcp://evil:2375")),
@@ -207,13 +203,9 @@ def test_docker_client_env_drops_proxy_and_credentials(tmp_path: Path) -> None:
     with pytest.raises(IsolationError, match="DOCKER_CONTEXT"):
         isolation.docker_client_env(runtime, {**base, "DOCKER_CONTEXT": "remote"}, config_dir=config_dir)
     with pytest.raises(IsolationError, match="DOCKER_HOST"):
-        isolation.docker_client_env(
-            runtime, {**base, "DOCKER_HOST": "unix:///tmp/other.sock"}, config_dir=config_dir
-        )
+        isolation.docker_client_env(runtime, {**base, "DOCKER_HOST": "unix:///tmp/other.sock"}, config_dir=config_dir)
 
-    matching = isolation.docker_client_env(
-        runtime, {**base, "DOCKER_HOST": runtime.host}, config_dir=config_dir
-    )
+    matching = isolation.docker_client_env(runtime, {**base, "DOCKER_HOST": runtime.host}, config_dir=config_dir)
     assert "DOCKER_HOST" not in matching
 
 
@@ -225,9 +217,7 @@ def test_network_must_be_a_dedicated_non_builtin_name(tmp_path: Path, name: str)
     with pytest.raises(IsolationError, match="network"):
         isolation.build_evaluator_argv(make_config(tmp_path, network=name), "p")
 
-    assert "--network" in isolation.build_evaluator_argv(
-        make_config(tmp_path, network="skillkit-internal-7617"), "p"
-    )
+    assert "--network" in isolation.build_evaluator_argv(make_config(tmp_path, network="skillkit-internal-7617"), "p")
 
 
 @pytest.mark.parametrize(
@@ -244,9 +234,7 @@ def test_network_must_be_a_dedicated_non_builtin_name(tmp_path: Path, name: str)
 )
 def test_model_reference_is_validated(tmp_path: Path, provider: str, name: str) -> None:
     with pytest.raises(IsolationError, match="model"):
-        isolation.build_evaluator_argv(
-            make_config(tmp_path, model=ModelRef(provider=provider, name=name)), "p"
-        )
+        isolation.build_evaluator_argv(make_config(tmp_path, model=ModelRef(provider=provider, name=name)), "p")
 
     for good_provider, good_name in (
         ("llama-router", "qwen3.8-27b-q6"),
@@ -314,9 +302,7 @@ def test_agent_path_entries_must_be_absolute_and_trusted(tmp_path: Path, path: s
 
 
 def retarget(mounts: tuple[BindMount, ...], destination: str, source: Path) -> tuple[BindMount, ...]:
-    return tuple(
-        replace(mount, source=source) if mount.destination == destination else mount for mount in mounts
-    )
+    return tuple(replace(mount, source=source) if mount.destination == destination else mount for mount in mounts)
 
 
 def test_mount_source_must_live_under_a_trusted_root(tmp_path: Path) -> None:
@@ -333,9 +319,7 @@ def test_mount_source_must_live_under_a_trusted_root(tmp_path: Path) -> None:
         paths["trusted"] / "missing",
     ):
         with pytest.raises(IsolationError, match="mount source"):
-            isolation.build_evaluator_argv(
-                make_config(tmp_path, mounts=retarget(mounts, "/workspace", source)), "p"
-            )
+            isolation.build_evaluator_argv(make_config(tmp_path, mounts=retarget(mounts, "/workspace", source)), "p")
 
     assert isolation.validate_mount_source(paths["workspace"], (paths["trusted"],)) == paths["workspace"].resolve()
 
@@ -526,3 +510,17 @@ def test_prompt_is_bounded_and_control_free(tmp_path: Path) -> None:
 
     multiline = isolation.build_evaluator_argv(config, "line one\nline two")
     assert multiline[-1] == "line one\nline two"
+
+
+def test_build_evaluator_args_supports_create_subcommand(tmp_path: Path) -> None:
+    config = make_config(tmp_path)
+
+    run_args = isolation.build_evaluator_args(config, "p")
+    create_args = isolation.build_evaluator_args(config, "p", subcommand="create")
+
+    assert run_args[0] == "run"
+    assert create_args == ["create", *run_args[1:]]
+    assert isolation.build_evaluator_argv(config, "p")[3:] == run_args
+
+    with pytest.raises(IsolationError, match="subcommand"):
+        isolation.build_evaluator_args(config, "p", subcommand="exec")

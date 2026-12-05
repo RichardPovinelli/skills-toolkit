@@ -16,12 +16,27 @@ import os.path
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 
 from skillkit.evals.runner import batch, spec, transcript
 from skillkit.evals.runner.layout import CollectionLayout
 
 SCORE_FIELDS = ("owner-routing", "execution", "technical-correctness", "notes")
+
+# The review subprocess needs only tool lookup, provider config, and locale;
+# credentials, proxies, and agent sockets must never reach it.
+ANALYSIS_ENV_ALLOWED = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TERM")
+
+
+def analysis_env(analysis_dir: Path, base: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Build the review subprocess environment from an explicit allowlist."""
+    source = base if base is not None else os.environ
+    env = {key: source[key] for key in ANALYSIS_ENV_ALLOWED if key in source}
+    env["PWD"] = str(analysis_dir)
+    env["TMPDIR"] = str(analysis_dir)
+    env["OPENCODE_CONFIG_CONTENT"] = json.dumps({"tools": {"*": False}})
+    return env
 
 
 def generate(
@@ -322,10 +337,7 @@ def _model_analysis_text(case_id: str, case, done, report: dict) -> str:
     )
     try:
         with tempfile.TemporaryDirectory(prefix="eval-review-") as analysis_dir:
-            env = os.environ.copy()
-            env["PWD"] = analysis_dir
-            env["TMPDIR"] = analysis_dir
-            env["OPENCODE_CONFIG_CONTENT"] = json.dumps({"tools": {"*": False}})
+            env = analysis_env(Path(analysis_dir))
             completed = subprocess.run(
                 [
                     "opencode",

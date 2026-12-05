@@ -14,6 +14,14 @@ Isolation is best-effort detective containment, not an operating-system security
 
 The workspace contains only the case fixtures, inline files, exposed skills, and any declared state tree or skill subtree. Skills are exposed through independent directory copies under `.opencode/skills/`. The rubric, `cases.md`, ownership matrix, `plans/`, `projects/`, and previous runs are withheld by construction and checked by pre-run and post-run guards.
 
+## Container execution (opt-in)
+
+`--isolate` replaces the host subprocess with a hardened container per turn. It requires `--image`, `--expected-image-id`, and `--network`, and accepts `--docker` for the trusted client. Without `--isolate` the runner behaves exactly as before.
+
+Before any container exists, the controller verifies the image content ID and confirms the network is a dedicated internal bridge. It then creates the container from a fixed, pre-validated argument vector: read-only root, all capabilities dropped, no new privileges, a non-root user, bounded PIDs, memory, and CPU, a `nosuid/nodev` tmpfs at `/tmp`, and exactly four bind mounts (writable workspace and home, read-only OpenCode skills and provider config). Each turn streams `opencode` events and stderr into the run evidence files, inspects the final state, and force-removes the container by ID. A timeout kills and removes the container rather than only killing the client. A failed log cleanup is recorded in `container.log` and never masks the run result.
+
+Container mode currently fails closed for case `shims`: the host PATH mirror is not portable, so shim cases must run on the host executor until container shims are provisioned. The review subprocess remains a host process, but it now receives an allowlisted environment that drops credentials, proxy settings, and agent sockets.
+
 ## Skill routing instruction
 
 Full-catalog runs receive one generic instruction in

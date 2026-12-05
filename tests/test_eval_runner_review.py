@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
 from skillkit.evals.runner import __main__ as runner_main
 from skillkit.evals.runner import review
 from skillkit.evals.runner.orchestrator import RunResult
@@ -579,3 +580,24 @@ def test_review_flag_is_not_supported(tmp_path):
     else:
         raise AssertionError("--review should no longer be a CLI option")
     assert "unrecognized arguments: --review" in err.getvalue()
+
+
+def test_review_env_drops_credentials_and_proxies(tmp_path):
+    base = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": "/home/vscode",
+        "LANG": "C.UTF-8",
+        "GITHUB_TOKEN": "synthetic-token",
+        "SSH_AUTH_SOCK": "/synthetic/agent.sock",
+        "HTTP_PROXY": "http://proxy:3128",
+        "OPENCODE_CONFIG_CONTENT": '{"tools":{"*":true}}',
+    }
+
+    env = review.analysis_env(tmp_path, base)
+
+    assert set(env) == {"PATH", "HOME", "LANG", "PWD", "TMPDIR", "OPENCODE_CONFIG_CONTENT"}
+    assert env["HOME"] == "/home/vscode"
+    assert env["PWD"] == str(tmp_path)
+    assert env["TMPDIR"] == str(tmp_path)
+    assert json.loads(env["OPENCODE_CONFIG_CONTENT"]) == {"tools": {"*": False}}
+    assert "GITHUB_TOKEN" not in env and "SSH_AUTH_SOCK" not in env and "HTTP_PROXY" not in env

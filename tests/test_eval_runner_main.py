@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
 from skillkit.evals.runner import __main__ as runner_main
 from skillkit.evals.runner import spec, workspace
 from skillkit.evals.runner.model_selection import ModelChoice
@@ -322,3 +323,71 @@ def test_main_batch_passes_resolved_model_to_every_case(tmp_path, monkeypatch):
         ("B02", "opencode/deepseek-v4.1-flash-free", "local-unreachable"),
         ("B05", "opencode/deepseek-v4.1-flash-free", "local-unreachable"),
     ]
+
+
+def test_isolate_flag_wires_container_executor(tmp_path, monkeypatch, collection_dispatch):
+    cases_dir = tmp_path / "validation" / "cases"
+    cases_dir.mkdir(parents=True)
+    (cases_dir / "B05.toml").write_text('id = "B05"\nprompt = "test"\n')
+    monkeypatch.chdir(tmp_path)
+    seen = {}
+
+    def fake_run_case(case_id: str, root: Path, runs_dir: Path | None = None, **kwargs: object) -> RunResult:
+        assert runs_dir is not None
+        seen.update(kwargs)
+        return RunResult(case_id, Outcome.PASS, runs_dir / "R1", ())
+
+    collection_dispatch(fake_run_case)
+
+    code = runner_main.main(
+        [
+            "B05",
+            "--isolate",
+            "--image",
+            "skillkit-eval:0.1.0",
+            "--expected-image-id",
+            "sha256:" + "a" * 64,
+            "--network",
+            "skillkit-internal-7617",
+            "--skip-review",
+        ]
+    )
+
+    assert code == 0
+    assert callable(seen["execute"])
+
+
+def test_isolate_requires_image_and_network(tmp_path, monkeypatch, collection_dispatch):
+    cases_dir = tmp_path / "validation" / "cases"
+    cases_dir.mkdir(parents=True)
+    (cases_dir / "B05.toml").write_text('id = "B05"\nprompt = "test"\n')
+    monkeypatch.chdir(tmp_path)
+
+    def forbidden_run(*args: object, **kwargs: object) -> RunResult:
+        raise AssertionError("run_case must not start without complete isolation flags")
+
+    collection_dispatch(forbidden_run)
+    err = io.StringIO()
+    with redirect_stderr(err):
+        code = runner_main.main(["B05", "--isolate", "--skip-review"])
+
+    assert code == 2
+    assert "--image" in err.getvalue() and "--network" in err.getvalue()
+
+
+def test_container_failure_exits_two_without_traceback(tmp_path, monkeypatch, collection_dispatch):
+    cases_dir = tmp_path / "validation" / "cases"
+    cases_dir.mkdir(parents=True)
+    (cases_dir / "B05.toml").write_text('id = "B05"\nprompt = "test"\n')
+    monkeypatch.chdir(tmp_path)
+
+    def failing_run(*args: object, **kwargs: object) -> RunResult:
+        raise runner_main.container.ContainerError("image ID mismatch")
+
+    collection_dispatch(failing_run)
+    err = io.StringIO()
+    with redirect_stderr(err):
+        code = runner_main.main(["B05", "--skip-review"])
+
+    assert code == 2
+    assert "image ID mismatch" in err.getvalue()
