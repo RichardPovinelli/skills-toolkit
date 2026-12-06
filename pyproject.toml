@@ -36,3 +36,6 @@ testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 120
+
+[environment]
+python-version = ">=3.15"
