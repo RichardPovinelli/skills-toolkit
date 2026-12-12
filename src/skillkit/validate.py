@@ -26,9 +26,7 @@ CROSS_SKILL_REF_LINK: re.Pattern[str] = re.compile(
     r"\[[^]]+\]\(((?:\.\./)+[A-Za-z0-9_-]+/references/[^)#]+\.md)(?:#[^)]*)?\)"
 )
 MARKDOWN_LINK: re.Pattern[str] = re.compile(r"\[[^]]+\]\(([^)#]+\.md)(?:#[^)]*)?\)")
-ASSET_LINK: re.Pattern[str] = re.compile(
-    r"\[[^]]+\]\(([^)#]+\.(?:json|tex|ini|sh|ps1|py|toml|ya?ml))(?:#[^)]*)?\)"
-)
+ASSET_LINK: re.Pattern[str] = re.compile(r"\[[^]]+\]\(([^)#]+\.(?:json|tex|ini|sh|ps1|py|toml|ya?ml))(?:#[^)]*)?\)")
 GENERIC_LINK: re.Pattern[str] = re.compile(r"\[[^]]+\]\(([^)#]+)(?:#[^)]*)?\)")
 MATRIX_SKILL: re.Pattern[str] = re.compile(r"`([A-Za-z0-9_-]+)`")
 MATRIX_COMPANION: re.Pattern[str] = re.compile(r"`([A-Za-z0-9_-]+)`(?: \([^`]*\))?")

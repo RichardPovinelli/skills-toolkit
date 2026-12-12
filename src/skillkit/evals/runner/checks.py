@@ -115,9 +115,7 @@ _NEGATIVE_ABSENCE = re.compile(
 _PATH_LIKE = re.compile(r"\S*[/\\]\S*|\S*\.\w+\S*")
 
 
-def _reports_absence_for_segment(
-    text: str, token_start: int, token_end: int, segment: str
-) -> bool:
+def _reports_absence_for_segment(text: str, token_start: int, token_end: int, segment: str) -> bool:
     """True when the mention of ``segment`` reports that it is absent.
 
     Scans text following the token for a negative marker with no path-like
