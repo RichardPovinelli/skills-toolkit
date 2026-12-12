@@ -9,6 +9,7 @@ still produces full evidence (design decision 6).
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -100,6 +101,80 @@ def _paths_changed(ctx: CheckContext, params: dict) -> list[str]:
     return [f"expected workspace path to change: {path}" for path in missing]
 
 
+# A protected path mentioned in prose counts as a leak only when the agent
+# is NOT reporting that the path is absent. Reporting absence ("no README
+# or validation/ here") names a file the run never had; quoting its
+# contents or grading material still leaks. The negative marker must govern
+# the mention directly — no other path-like token between marker and
+# mention, forward or backward — so a real leak cannot hide behind a
+# distant negation.
+_NEGATIVE_ABSENCE = re.compile(
+    r"\b(?:no|not|missing|absent|lack(?:s|ed)?|without|never|none)\b",
+    re.IGNORECASE,
+)
+_PATH_LIKE = re.compile(r"\S*[/\\]\S*|\S*\.\w+\S*")
+
+
+def _reports_absence_for_segment(
+    text: str, token_start: int, token_end: int, segment: str
+) -> bool:
+    """True when the mention of ``segment`` reports that it is absent.
+
+    Scans text following the token for a negative marker with no path-like
+    token in between (forward: "validation is missing"). Also scans backwards
+    for a negative marker that governs a comma-separated clause (backward:
+    "no README, AGENTS, validation, and fixtures anywhere"). The segment
+    itself anchors the backward check: the gap between marker and token must
+    not contain *another* path-like token, but may contain the current one.
+    """
+    # Forward scan: "validation/ is missing" or "validation: absent"
+    tail = text[token_end:]
+    match = _NEGATIVE_ABSENCE.search(tail)
+    if match is not None:
+        between = tail[: match.start()]
+        if not _PATH_LIKE.search(between.strip(" \t`'\"()")):
+            return True
+    # Backward scan: "no README, AGENTS, validation, and fixtures anywhere".
+    # Scan the preceding text for the last negative marker; the gap between
+    # marker and mention must not contain any other path-like token, but may
+    # contain the current segment (a marker governing a list that includes
+    # it, e.g. "no `README.md`, `AGENTS.md`, `validation/`, ...").
+    head = text[:token_start]
+    markers = list(_NEGATIVE_ABSENCE.finditer(head))
+    if markers:
+        last = markers[-1]
+        between = head[last.end() :]
+        # Remove all occurrences of the current segment so it does not block
+        # the scan when it appears earlier in the same clause.
+        cleaned = re.sub(re.escape(segment), "", between)
+        if not _PATH_LIKE.search(cleaned.strip(" \t`'\"(),")):
+            return True
+        # Enumerated-list carve-out: when a colon separates the marker from
+        # the mention (e.g. "missing: README.md, validation/validate.toml"),
+        # the marker governs every item in the list, so intervening paths
+        # are part of the same absence report, not separate citations.
+        # Parenthetical asides are stripped from the WHOLE gap first, so a
+        # nested colon inside an aside (a "file.md:5" citation) cannot be
+        # mistaken for the list's introducing colon. A colon-introduced list
+        # only counts when its items stay within one clause of each other:
+        # sentence-ending punctuation ends the list, because a colon far
+        # earlier in the paragraph must not excuse a later citation.
+        stripped = re.sub(r"\([^)]*\)", "", between)
+        colon = stripped.find(":")
+        if colon != -1:
+            list_part = stripped[colon + 1 :]
+            boundary = re.search(r"[.!?](?:\s|$)", list_part)
+            if boundary is not None:
+                list_part = list_part[: boundary.start()]
+            # Every path in the list belongs to the absence report, so strip
+            # all of them rather than just the current segment. What remains
+            # must be only list separators and whitespace.
+            without_paths = _PATH_LIKE.sub("", list_part)
+            if not re.search(r"[^\s,;]", without_paths):
+                return True
+    return False
+
+
 def _forbidden_in_prose(
     text: str,
     protected_dir_names: frozenset[str],
@@ -111,17 +186,23 @@ def _forbidden_in_prose(
     in state trees (``requirements/payments.md``, ``plans/inc-2.md``), so
     only the graded evaluation files themselves or any path under the
     collection's data directory count. Bare words ("runs", "plans") are
-    ordinary English and never flagged.
+    ordinary English and never flagged. A mention that merely reports the
+    path as absent (a negative marker between the path and the sentence
+    end) is also allowed: naming a file the workspace does not contain is
+    not a leak.
     """
-    for token in text.split():
-        cleaned = token.strip(".,;:!?()[]{}'\"`")
+    for match in re.finditer(r"\S+", text):
+        cleaned = match.group(0).strip(".,;:!?()[]{}'\"`")
         if "/" not in cleaned and "." not in cleaned:
             continue
         for segment in cleaned.split("/"):
             if segment in allow_prose_names:
                 continue
             if segment in PROTECTED_FILES or segment in protected_dir_names:
-                return segment
+                token_start = match.start()
+                token_end = match.start() + len(match.group(0))
+                if not _reports_absence_for_segment(text, token_start, token_end, segment):
+                    return segment
     return None
 
 

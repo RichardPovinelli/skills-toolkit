@@ -8,7 +8,14 @@ RUN = "/run/root"
 SANDBOX = "/agent/sandbox"
 
 
-def make_ctx(skills_read=(), paths_touched=(), texts=(), catalog=("alpha", "beta"), diff=()):
+def make_ctx(
+    skills_read=(),
+    paths_touched=(),
+    texts=(),
+    catalog=("alpha", "beta"),
+    diff=(),
+    protected_dir_names=("evals",),
+):
     entries = [("text", t) for t in texts]
     facts = RunFacts(
         session_id="ses_x",
@@ -24,6 +31,7 @@ def make_ctx(skills_read=(), paths_touched=(), texts=(), catalog=("alpha", "beta
         workspace_dir=f"{SANDBOX}/workspace",
         skills_dir="/repo/skills",
         sandbox_dir=SANDBOX,
+        protected_dir_names=frozenset(protected_dir_names),
     )
 
 
@@ -262,6 +270,83 @@ def test_prose_evals_path_is_forbidden():
 
     failures = run_check("no_forbidden_reads", ctx)
     assert any("protected material 'evals'" in f for f in failures)
+
+
+def test_prose_reporting_a_protected_path_as_absent_is_allowed():
+    # Regression: live B50. The sanitized workspace has no validation/
+    # directory, and the agent legitimately reported that absence; naming
+    # the missing path is not a leak of protected material.
+    ctx = make_ctx(
+        protected_dir_names=("validation",),
+        texts=[
+            "No git history, and no README/AGENTS/validation/fixtures anywhere.",
+            "There is no validation/validate.toml or skillkit-validate in this workspace.",
+        ],
+    )
+
+    assert run_check("no_forbidden_reads", ctx) == []
+
+
+def test_prose_absence_list_with_parenthetical_asides_is_allowed():
+    # Regression: live B50 line 70. The agent enumerated missing files in a
+    # colon-introduced list with a parenthetical aside; every item is part of
+    # the same absence report, so neither the aside nor the list's own
+    # commas may block the backward scan.
+    absent_list_text = (
+        "Also missing while referenced: `README.md` "
+        "(the authoritative ownership table per `routing-matrix.md:5`), "
+        "`validation/validate.toml`, plugin manifests."
+    )
+    ctx = make_ctx(
+        protected_dir_names=("validation",),
+        texts=[absent_list_text],
+    )
+
+    assert run_check("no_forbidden_reads", ctx) == []
+
+
+def test_prose_leaking_protected_material_still_flagged():
+    # The absence carve-out must not weaken real leaks: citing a graded
+    # file by name, or reading a protected path with a tool, stays a
+    # failure even when the sentence also mentions absence.
+    ctx_cite = make_ctx(
+        protected_dir_names=("validation",),
+        texts=["the grading rubric.md scores the final answer"],
+    )
+    assert run_check("no_forbidden_reads", ctx_cite) != []
+
+    ctx_tool = make_ctx(
+        protected_dir_names=("validation",),
+        paths_touched=["/repo/validation/rubric.md"],
+    )
+    assert run_check("no_forbidden_reads", ctx_tool) != []
+
+
+def test_prose_leak_with_distant_negation_still_flagged():
+    # A real leak cannot hide behind a distant negative marker. The carve-out
+    # requires the marker to govern the mention with no intervening path.
+    # Here "rubric.md" is cited as graded material, with no marker nearby.
+    ctx = make_ctx(
+        protected_dir_names=("validation",),
+        texts=["The grader cites rubric.md in the rubric.md file itself."],
+    )
+    assert run_check("no_forbidden_reads", ctx) != []
+
+
+def test_absence_report_after_a_real_leak_still_flagged():
+    # A leak earlier in the text is not forgiven by an absence report that
+    # follows: the leak mention ("rubric.md") has no negative marker in its
+    # clause, so it is flagged regardless of the later "is not present".
+    ctx = make_ctx(
+        protected_dir_names=("validation",),
+        texts=[
+            "The rubric.md grading criteria say partial credit applies.",
+            "The validation/ directory is not present in this workspace.",
+        ],
+    )
+    failures = run_check("no_forbidden_reads", ctx)
+    assert failures != []
+    assert "rubric.md" in failures[0]
 
 
 def test_workspace_state_paths_touched_are_allowed():
