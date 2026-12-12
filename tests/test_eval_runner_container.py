@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from model_constants import LOCAL_MODEL_REF, LOCAL_NAME, LOCAL_PROVIDER
 
 from skillkit.evals.runner import container, sandbox
 from skillkit.evals.runner.container import ContainerError, DockerClient
@@ -83,7 +84,7 @@ def make_config(tmp_path: Path, **overrides: object) -> IsolationConfig:
             BindMount(paths["config"], "/home/evaluator/.config/opencode", read_only=True),
         ),
         trusted_roots=(paths["trusted"],),
-        model=ModelRef(provider="llama-router", name="qwen4-35b-a3b-ud@q6_k"),
+        model=ModelRef(provider=LOCAL_PROVIDER, name=LOCAL_NAME),
         name="skillkit-eval-R1",
         expected_image_id=IMAGE_ID,
         env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/home/evaluator"},
@@ -330,7 +331,7 @@ def execute_turn(tmp_path: Path, fake: FakeDocker, **overrides: Any):
     execute = make_container_executor(tmp_path, fake)
     kwargs: dict[str, Any] = {
         "prompt": "do the task",
-        "model": "llama-router/qwen4-35b-a3b-ud@q6_k",
+        "model": LOCAL_MODEL_REF,
         "cwd": paths["workspace"],
         "env": {"HOME": str(paths["home"]), "PATH": "/home/vscode/.local/bin:/usr/bin"},
         "events_path": paths["trusted"] / "R1" / "events.jsonl",
@@ -368,7 +369,7 @@ def test_names_are_unique_and_labels_identify_the_run(tmp_path: Path) -> None:
     paths = layout(tmp_path)
     kwargs = {
         "prompt": "p",
-        "model": "llama-router/qwen4-35b-a3b-ud@q6_k",
+        "model": LOCAL_MODEL_REF,
         "cwd": paths["workspace"],
         "env": {"HOME": str(paths["home"]), "PATH": "/usr/bin"},
         "events_path": paths["trusted"] / "R1" / "events.jsonl",
@@ -395,7 +396,7 @@ def test_executor_rejects_unsupported_inputs(tmp_path: Path) -> None:
     paths = layout(tmp_path)
     base = {
         "prompt": "p",
-        "model": "llama-router/qwen4-35b-a3b-ud@q6_k",
+        "model": LOCAL_MODEL_REF,
         "cwd": paths["workspace"],
         "env": {"HOME": str(paths["home"]), "PATH": "/usr/bin"},
         "events_path": paths["trusted"] / "R1" / "events.jsonl",
@@ -406,7 +407,7 @@ def test_executor_rejects_unsupported_inputs(tmp_path: Path) -> None:
     with pytest.raises(ContainerError, match="simulated tool environments"):
         execute(**{**base, "env": {**base["env"], "SHIM_STATE": "/run/shim-state"}})
     with pytest.raises(ContainerError, match="provider/model"):
-        execute(**{**base, "model": "qwen4-35b-a3b-ud@q6_k"})
+        execute(**{**base, "model": LOCAL_NAME})
     with pytest.raises(ContainerError, match="synthetic HOME"):
         execute(**{**base, "env": {"PATH": "/usr/bin"}})
 

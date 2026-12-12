@@ -13,11 +13,12 @@ from dataclasses import replace
 from typing import Self
 
 import pytest
+from model_constants import LOCAL_NAME
 
 from skillkit.evals.runner import gateway
 from skillkit.evals.runner.gateway import GatewayConfig, UpstreamResponse
 
-ALLOWED = ("qwen4-35b-a3b-ud@q6_k",)
+ALLOWED = (LOCAL_NAME,)
 
 
 def config(**overrides: object) -> GatewayConfig:
@@ -72,7 +73,7 @@ class Server:
             connection.close()
 
 
-def chat(model: str = "qwen4-35b-a3b-ud@q6_k", **fields: object) -> bytes:
+def chat(model: str = LOCAL_NAME, **fields: object) -> bytes:
     payload = {"model": model, "messages": [{"role": "user", "content": "hi"}]}
     payload.update(fields)
     return json.dumps(payload).encode()
@@ -115,22 +116,33 @@ def test_model_list_is_static_and_sanitized() -> None:
         assert server.calls == []
 
 
+def duplicate_model_key_body() -> bytes:
+    """A request whose JSON payload repeats the ``model`` key (raw bytes, not
+    expressible as a Python dict)."""
+    return b'{"model": "%s", "model": "other", "messages": []}' % LOCAL_NAME.encode()
+
+
+def model_only_body() -> bytes:
+    """A request that carries the allowed model but no ``messages`` key."""
+    return b'{"model": "%s"}' % LOCAL_NAME.encode()
+
+
 @pytest.mark.parametrize(
     "body",
     [
         b"{",
         b"[]",
-        b'{"model": "qwen4-35b-a3b-ud@q6_k", "model": "other", "messages": []}',
+        duplicate_model_key_body(),
         b'{"messages": [{"role": "user", "content": "hi"}]}',
-        b'{"model": "qwen4-35b-a3b-ud@q6_k"}',
-        b'{"model": "qwen4-35b-a3b-ud@q6_k", "messages": [{"role": "user"}]}',
-        b'{"model": "qwen4-35b-a3b-ud@q6_k", "messages": [{"role": "user", "content": 5}]}',
-        b'{"model": "qwen4-35b-a3b-ud@q6_k", "messages": [{"role": "user", "content": "hi"}], "n": 2}',
-        b'{"model": "qwen4-35b-a3b-ud@q6_k", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 9999}',
-        b'{"model": "qwen4-35b-a3b-ud@q6_k", "messages": [{"role": "user", "content": "hi"}], "stream": "yes"}',
-        b'{"model": "qwen4-35b-a3b-ud@q6_k", "messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "http://x/y.png"}}]}]}',
-        b'{"model": "qwen4-35b-a3b-ud@q6_k", "messages": [{"role": "user", "content": [{"type": "file", "file": {"file_id": "f"}}]}]}',
-        b'{"model": "qwen4-35b-a3b-ud@q6_k", "messages": [{"role": "user", "content": "hi"}], "url": "http://evil"}',
+        model_only_body(),
+        chat(messages=[{"role": "user"}]),
+        chat(messages=[{"role": "user", "content": 5}]),
+        chat(messages=[{"role": "user", "content": "hi"}], n=2),
+        chat(messages=[{"role": "user", "content": "hi"}], max_tokens=9999),
+        chat(messages=[{"role": "user", "content": "hi"}], stream="yes"),
+        chat(messages=[{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "http://x/y.png"}}]}]),
+        chat(messages=[{"role": "user", "content": [{"type": "file", "file": {"file_id": "f"}}]}]),
+        chat(messages=[{"role": "user", "content": "hi"}], url="http://evil"),
         b"x" * 5000,
     ],
 )
@@ -178,7 +190,7 @@ def test_allowed_request_reaches_fixed_upstream_with_clean_body() -> None:
         assert json.loads(response) == {"id": "x"}
         assert len(server.calls) == 1
         forwarded = server.calls[0]["body"]
-        assert forwarded["model"] == "qwen4-35b-a3b-ud@q6_k"
+        assert forwarded["model"] == LOCAL_NAME
         assert forwarded["tools"][0]["function"]["name"] == "read"
         assert "Authorization" not in json.dumps(forwarded)
 
@@ -243,7 +255,7 @@ def test_decisions_are_logged_without_prompts() -> None:
 
     assert [entry["decision"] for entry in log] == ["allow", "reject"]
     assert log[0]["route"] == "/v1/chat/completions"
-    assert log[0]["model"] == "qwen4-35b-a3b-ud@q6_k"
+    assert log[0]["model"] == LOCAL_NAME
     assert log[1]["status"] == 400
     assert "hi" not in json.dumps(log)
 

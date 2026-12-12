@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 
 import pytest
+from model_constants import LOCAL_NAME, LOCAL_PROVIDER
 
 from skillkit.evals.runner import container
 from skillkit.evals.runner.isolation import (
@@ -74,7 +75,7 @@ def test_created_container_is_hardened(tmp_path: Path) -> None:
             BindMount(paths["config"], "/home/evaluator/.config/opencode", read_only=True),
         ),
         trusted_roots=(paths["trusted"],),
-        model=ModelRef(provider="llama-router", name="qwen4-35b-a3b-ud@q6_k"),
+        model=ModelRef(provider=LOCAL_PROVIDER, name=LOCAL_NAME),
         name="skillkit-eval-integration",
         expected_image_id=image_id(client, image),
         env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/home/evaluator"},

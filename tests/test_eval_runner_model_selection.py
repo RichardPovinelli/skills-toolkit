@@ -6,28 +6,29 @@ import urllib.request
 from typing import cast
 
 import pytest
+from model_constants import FALLBACK_MODEL_REF, FREE_HOSTED_MODEL_REF, LOCAL_MODEL_REF, LOCAL_NAME
 
 from skillkit.evals.runner import model_selection
 
 
 def test_resolve_model_uses_local_when_probe_lists_it():
-    choice = model_selection.resolve_model(probe=lambda: ("qwen4-35b-a3b-ud@q6_k",))
+    choice = model_selection.resolve_model(probe=lambda: (LOCAL_NAME,))
 
-    assert choice.model == "llama-router/qwen4-35b-a3b-ud@q6_k"
+    assert choice.model == LOCAL_MODEL_REF
     assert choice.reason == "local-available"
 
 
 def test_resolve_model_falls_back_when_probe_is_unreachable():
     choice = model_selection.resolve_model(probe=lambda: None)
 
-    assert choice.model == "opencode-go/deepseek-v4.1-flash"
+    assert choice.model == FALLBACK_MODEL_REF
     assert choice.reason == "local-unreachable"
 
 
 def test_resolve_model_falls_back_when_local_model_is_missing():
     choice = model_selection.resolve_model(probe=lambda: ("another-model",))
 
-    assert choice.model == "opencode-go/deepseek-v4.1-flash"
+    assert choice.model == FALLBACK_MODEL_REF
     assert choice.reason == "local-model-missing"
 
 
@@ -35,9 +36,9 @@ def test_resolve_model_uses_explicit_request_without_probing():
     def forbidden_probe():
         raise AssertionError("explicit model must not probe the local router")
 
-    choice = model_selection.resolve_model(requested="opencode-go/deepseek-v4.1-flash", probe=forbidden_probe)
+    choice = model_selection.resolve_model(requested=FALLBACK_MODEL_REF, probe=forbidden_probe)
 
-    assert choice.model == "opencode-go/deepseek-v4.1-flash"
+    assert choice.model == FALLBACK_MODEL_REF
     assert choice.reason == "explicit"
 
 
@@ -66,11 +67,11 @@ class FakeOpener:
 
 
 def test_probe_local_models_returns_ids_from_models_endpoint():
-    opener = FakeOpener({"data": [{"id": "qwen4-35b-a3b-ud@q6_k"}, {"id": "other"}]})
+    opener = FakeOpener({"data": [{"id": LOCAL_NAME}, {"id": "other"}]})
 
     models = model_selection.probe_local_models(opener=cast(urllib.request.OpenerDirector, opener))
 
-    assert models == ("qwen4-35b-a3b-ud@q6_k", "other")
+    assert models == (LOCAL_NAME, "other")
     assert opener.request is not None
     assert opener.request.full_url == "http://host.docker.internal:1235/v1/models"
     assert opener.timeout == 1.5
@@ -90,15 +91,15 @@ def test_probe_local_models_returns_none_for_unusable_responses(opener):
 
 
 def test_resolve_model_uses_the_default_probe(monkeypatch):
-    monkeypatch.setattr(model_selection, "probe_local_models", lambda: ("qwen4-35b-a3b-ud@q6_k",))
+    monkeypatch.setattr(model_selection, "probe_local_models", lambda: (LOCAL_NAME,))
 
     choice = model_selection.resolve_model()
 
-    assert choice.model == "llama-router/qwen4-35b-a3b-ud@q6_k"
+    assert choice.model == LOCAL_MODEL_REF
     assert choice.reason == "local-available"
 
 
 def test_host_for_model_labels_local_and_hosted_runs():
-    assert model_selection.host_for_model("llama-router/qwen4-35b-a3b-ud@q6_k") == ("opencode/local-router")
-    assert model_selection.host_for_model("opencode-go/deepseek-v4.1-flash") == ("opencode/console")
-    assert model_selection.host_for_model("opencode/deepseek-v4.1-flash-free") == ("opencode/console")
+    assert model_selection.host_for_model(LOCAL_MODEL_REF) == "opencode/local-router"
+    assert model_selection.host_for_model(FALLBACK_MODEL_REF) == "opencode/console"
+    assert model_selection.host_for_model(FREE_HOSTED_MODEL_REF) == "opencode/console"

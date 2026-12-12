@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+from model_constants import LOCAL_MODEL_REF
 
 from skillkit.evals.runner import spec
 from skillkit.evals.runner.types import Check, Fixture, InlineFile
@@ -37,7 +38,7 @@ def test_load_case_applies_default_model_and_timeout(tmp_path: Path) -> None:
 
     case = spec.load_case("B98", cases_dir)
 
-    assert case.model == "llama-router/qwen4-35b-a3b-ud@q6_k"
+    assert case.model == LOCAL_MODEL_REF
     assert case.timeout_s == 600
 
 

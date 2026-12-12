@@ -11,6 +11,13 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from model_constants import (
+    FALLBACK_MODEL_REF,
+    FREE_HOSTED_MODEL_REF,
+    LOCAL_MODEL_REF,
+    LOCAL_NAME,
+    LOCAL_PROVIDER,
+)
 
 from skillkit.evals.runner import isolation
 from skillkit.evals.runner.isolation import (
@@ -66,7 +73,7 @@ def make_config(tmp_path: Path, **overrides: object) -> IsolationConfig:
         network="skillkit-internal-7617",
         mounts=required_mounts(paths),
         trusted_roots=(paths["trusted"],),
-        model=ModelRef(provider="llama-router", name="qwen4-35b-a3b-ud@q6_k"),
+        model=ModelRef(provider=LOCAL_PROVIDER, name=LOCAL_NAME),
         expected_image_id=DIGEST,
         env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/home/evaluator"},
         labels={"skillkit.run": "R1"},
@@ -127,7 +134,7 @@ def test_builds_hardened_docker_argv(tmp_path: Path) -> None:
         "json",
         "--standalone",
         "-m",
-        "llama-router/qwen4-35b-a3b-ud@q6_k",
+        LOCAL_MODEL_REF,
         "--",
         "do the task",
     ]
@@ -237,9 +244,9 @@ def test_model_reference_is_validated(tmp_path: Path, provider: str, name: str) 
         isolation.build_evaluator_argv(make_config(tmp_path, model=ModelRef(provider=provider, name=name)), "p")
 
     for good_provider, good_name in (
-        ("llama-router", "qwen4-35b-a3b-ud@q6_k"),
-        ("opencode-go", "deepseek-v4.1-flash"),
-        ("opencode", "deepseek-v4.1-flash-free"),
+        (LOCAL_PROVIDER, LOCAL_NAME),
+        FALLBACK_MODEL_REF.split("/", 1),
+        FREE_HOSTED_MODEL_REF.split("/", 1),
     ):
         argv = isolation.build_evaluator_argv(
             make_config(tmp_path, model=ModelRef(provider=good_provider, name=good_name)), "p"

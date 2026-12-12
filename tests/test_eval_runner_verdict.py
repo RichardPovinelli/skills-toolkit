@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 import pytest
+from model_constants import LOCAL_NAME
 
 from skillkit.evals.runner import audit, verdict
 from skillkit.evals.runner.verdict import Dimension, Status
@@ -84,7 +85,7 @@ def test_unverified_isolation_is_not_a_pass() -> None:
 def test_payload_records_schema_controls_and_provenance() -> None:
     payload = build(
         controls=("cap-drop=ALL", "no-new-privileges", "read-only-rootfs"),
-        provenance={"image": "skillkit-eval@sha256:abc", "model": "qwen4-35b-a3b-ud@q6_k", "policy": "1"},
+        provenance={"image": "skillkit-eval@sha256:abc", "model": LOCAL_NAME, "policy": "1"},
     )
 
     assert payload["schema_version"] == verdict.SCHEMA_VERSION

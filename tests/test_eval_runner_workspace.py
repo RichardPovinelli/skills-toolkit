@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from model_constants import FALLBACK_MODEL_REF, FREE_HOSTED_MODEL_REF
 
 from skillkit.evals.runner import workspace
 from skillkit.evals.runner.types import CaseSpec, Exposure, Fixture, InlineFile
@@ -198,7 +199,7 @@ def test_write_home_config_writes_skill_routing_for_case_opt_in(
 
 @pytest.mark.parametrize(
     "hosted_model",
-    ["opencode-go/deepseek-v4.1-flash", "opencode/deepseek-v4.1-flash-free"],
+    [FALLBACK_MODEL_REF, FREE_HOSTED_MODEL_REF],
 )
 def test_write_home_config_uses_builtin_opencode_provider_for_hosted_models(
     tmp_path: Path,
