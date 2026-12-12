@@ -22,7 +22,13 @@ from urllib.parse import urlsplit
 import yaml
 
 SKILL_LINK: re.Pattern[str] = re.compile(r"\[[^]]+\]\((\.\./[^)]+/SKILL\.md)\)")
+CROSS_SKILL_REF_LINK: re.Pattern[str] = re.compile(
+    r"\[[^]]+\]\(((?:\.\./)+[A-Za-z0-9_-]+/references/[^)#]+\.md)(?:#[^)]*)?\)"
+)
 MARKDOWN_LINK: re.Pattern[str] = re.compile(r"\[[^]]+\]\(([^)#]+\.md)(?:#[^)]*)?\)")
+ASSET_LINK: re.Pattern[str] = re.compile(
+    r"\[[^]]+\]\(([^)#]+\.(?:json|tex|ini|sh|ps1|py|toml|ya?ml))(?:#[^)]*)?\)"
+)
 MATRIX_SKILL: re.Pattern[str] = re.compile(r"`([A-Za-z0-9_-]+)`")
 MATRIX_COMPANION: re.Pattern[str] = re.compile(r"`([A-Za-z0-9_-]+)`(?: \([^`]*\))?")
 type JsonValue = dict[str, Any] | list[Any] | str | int | float | bool | None
@@ -87,6 +93,7 @@ class ValidationPolicy:
     copilot_instructions: str | None = ".github/copilot-instructions.md"
     manifests: tuple[str, ...] = DEFAULT_MANIFESTS
     policy_checks: tuple[PolicyCheck, ...] = POLICY_CHECKS
+    warn_cross_skill_references: bool = False
 
     @classmethod
     def from_file(cls, path: Path) -> ValidationPolicy:
@@ -118,7 +125,10 @@ class ValidationPolicy:
             matrix=_optional_path(raw.get("matrix", defaults.matrix)),
             copilot_instructions=_optional_path(raw.get("copilot_instructions", defaults.copilot_instructions)),
             manifests=tuple(str(entry) for entry in raw.get("manifests", defaults.manifests)),
-            policy_checks=checks or defaults.policy_checks,
+            policy_checks=checks if "policy_check" in raw else defaults.policy_checks,
+            warn_cross_skill_references=bool(
+                raw.get("warn_cross_skill_references", defaults.warn_cross_skill_references)
+            ),
         )
 
 
@@ -163,6 +173,30 @@ def parse_frontmatter(path: Path) -> tuple[dict[str, str], list[str]]:
     # All keys and values verified as str above; isinstance cannot narrow
     # the untyped mapping to dict[str, str] directly.
     return cast("dict[str, str]", values), []
+
+
+def _text_outside_fences(text: str) -> str:
+    """Return Markdown text with fenced code blocks removed."""
+    kept: list[str] = []
+    fence: str | None = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        marker: str | None
+        if stripped.startswith("```"):
+            marker = "```"
+        elif stripped.startswith("~~~"):
+            marker = "~~~"
+        else:
+            marker = None
+        if marker is not None:
+            if fence is None:
+                fence = marker
+            elif fence == marker:
+                fence = None
+            continue
+        if fence is None:
+            kept.append(line)
+    return "\n".join(kept)
 
 
 def headings_outside_fences(text: str) -> list[str]:
@@ -244,6 +278,9 @@ def validate_skill(
     references = path.parent / "references"
     if references.exists():
         markdown_files.extend(sorted(references.glob("*.md")))
+    checklists = path.parent / "checklists"
+    if checklists.exists():
+        markdown_files.extend(sorted(checklists.glob("*.md")))
 
     for markdown_path in markdown_files:
         markdown_text = markdown_path.read_text()
@@ -254,6 +291,15 @@ def validate_skill(
             resolved = (markdown_path.parent / target).resolve()
             if not resolved.exists():
                 errors.append(f"{markdown_path}: broken Markdown link {target!r}")
+        for target in cast("list[str]", ASSET_LINK.findall(_text_outside_fences(markdown_text))):
+            if urlsplit(target).scheme:
+                continue
+            resolved = (markdown_path.parent / target).resolve()
+            if not resolved.exists():
+                errors.append(f"{markdown_path}: broken asset link {target!r}")
+        if policy.warn_cross_skill_references:
+            for target in cast("list[str]", CROSS_SKILL_REF_LINK.findall(_text_outside_fences(markdown_text))):
+                warnings.append(f"{markdown_path}: cross-skill reference reach-in {target!r}")
 
     known_skills = _skill_names_in(skills_root) if skills_root is not None else frozenset()
     for target in SKILL_LINK.findall(text):
@@ -270,6 +316,13 @@ def validate_skill(
             if len(ref_lines) > policy.max_reference_lines and "## Contents" not in ref_lines:
                 errors.append(
                     f"{reference}: references over {policy.max_reference_lines} lines require a Contents section"
+                )
+    if checklists.exists():
+        for checklist in checklists.glob("*.md"):
+            checklist_lines = checklist.read_text().splitlines()
+            if len(checklist_lines) > policy.max_reference_lines and "## Contents" not in checklist_lines:
+                errors.append(
+                    f"{checklist}: checklists over {policy.max_reference_lines} lines require a Contents section"
                 )
 
     for check in policy.policy_checks:
@@ -412,6 +465,11 @@ def validate_readme(
     for count in re.findall(r"\ball (\d+) skills\b", text):
         if int(count) != len(skill_names):
             errors.append(f"{path}: documented skill count {count} differs from {len(skill_names)} discovered skills")
+    for target in cast("list[str]", MARKDOWN_LINK.findall(_text_outside_fences(text))):
+        if urlsplit(target).scheme:
+            continue
+        if not (root / target).resolve().exists():
+            errors.append(f"{path}: broken Markdown link {target!r}")
     return errors
 
 
@@ -436,13 +494,19 @@ def validate_copilot_instructions(
     # reads. Two hand-maintained copies would drift apart silently.
     canonical = root / "AGENTS.md"
     if canonical.is_file():
-        try:
-            if canonical.read_bytes() != path.read_bytes():
-                errors.append(
-                    f"{path}: must be byte-identical to {canonical}; regenerate the copy instead of editing it"
-                )
-        except OSError as error:
-            errors.append(f"{canonical}: cannot compare canonical instructions: {error}")
+        if canonical.resolve() == path.resolve():
+            errors.append(
+                f"{path}: copilot_instructions must point to the mirror file "
+                f"(for example '.github/copilot-instructions.md'), not {canonical.name} itself"
+            )
+        else:
+            try:
+                if canonical.read_bytes() != path.read_bytes():
+                    errors.append(
+                        f"{path}: must be byte-identical to {canonical}; regenerate the copy instead of editing it"
+                    )
+            except OSError as error:
+                errors.append(f"{canonical}: cannot compare canonical instructions: {error}")
     section = re.search(r"^## Workflow\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
     if section is None:
         errors.append(f"{path}: missing '## Workflow' section")

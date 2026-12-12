@@ -447,3 +447,59 @@ def test_policy_file_overrides_the_builtin_defaults(tmp_path: Path) -> None:
     assert policy.matrix is None
     assert policy.manifests == ()
     assert policy.readme == "README.md"
+
+
+def test_copilot_instructions_rejects_self_comparison_to_agents_md(workspace: _Workspace) -> None:
+    canonical = workspace.root / "AGENTS.md"
+    canonical.write_text("## Workflow\n- **Example** → load `example`\n")
+    policy = validate.ValidationPolicy(copilot_instructions="AGENTS.md")
+
+    errors = validate.validate_copilot_instructions(frozenset({"example"}), workspace.root, policy=policy)
+
+    assert any("must point to the mirror file" in error for error in errors)
+
+
+def test_policy_distinguishes_omitted_vs_empty_policy_check(tmp_path: Path) -> None:
+    omitted = tmp_path / "omitted.toml"
+    omitted.write_text('matrix = ""\n', encoding="utf-8")
+    empty = tmp_path / "empty.toml"
+    empty.write_text('matrix = ""\npolicy_check = []\n', encoding="utf-8")
+
+    assert validate.load_policy(tmp_path, omitted).policy_checks == validate.POLICY_CHECKS
+    assert validate.load_policy(tmp_path, empty).policy_checks == ()
+
+
+def test_skill_validates_checklists_non_md_assets_and_cross_skill_refs(workspace: _Workspace) -> None:
+    checklist = workspace.skill.parent / "checklists" / "stats.md"
+    checklist.parent.mkdir()
+    checklist.write_text("# Stats\n\nSee [Missing](missing.md).\n", encoding="utf-8")
+    workspace.write_skill(
+        "name: example\ndescription: Review an example",
+        "# Example\n\n## Scope and routing\n\n"
+        "[Schema](schemas/missing.json) and [Neighbor](../other/references/private.md).\n\n"
+        "## Output contract\n\nReport.\n",
+    )
+    policy = validate.ValidationPolicy(warn_cross_skill_references=True)
+
+    errors, warnings = validate.validate_skill(workspace.skill, policy=policy)
+
+    assert any("broken Markdown link 'missing.md'" in error for error in errors)
+    assert any("broken asset link 'schemas/missing.json'" in error for error in errors)
+    assert any("cross-skill reference reach-in '../other/references/private.md'" in warning for warning in warnings)
+
+
+def test_readme_rejects_broken_general_markdown_links(workspace: _Workspace) -> None:
+    target = workspace.root / "skills" / "example" / "SKILL.md"
+    target.parent.mkdir(parents=True)
+    target.touch()
+    (workspace.root / "README.md").write_text(
+        "## Skills and their scope\n\n"
+        "| Skill | Scope |\n| --- | --- |\n"
+        "| [`example`](skills/example/SKILL.md) | First workflow |\n\n"
+        "See [notes](plans/missing.md).\n",
+        encoding="utf-8",
+    )
+
+    errors = validate.validate_readme(frozenset({"example"}), workspace.root)
+
+    assert any("broken Markdown link 'plans/missing.md'" in error for error in errors)
