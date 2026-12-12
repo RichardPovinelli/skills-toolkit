@@ -52,7 +52,7 @@ Cases that test tool-presence behavior can declare `shims = "<set>"`. The runner
 
 Host fidelity remains approximate. Headless opencode with a local router or the hosted fallback does not reproduce every interactive host environment; interpret the run evidence accordingly and grade behavior against the rubric.
 
-The synthetic `HOME` and `XDG_DATA_HOME` hide the interactive OpenCode credential database. The `opencode-go/deepseek-v4.1-flash-1017` fallback runs through OpenCode Go and uses `OPENCODE_API_KEY` when it is set in the environment. Free hosted models such as `opencode/deepseek-v4.1-flash-free` use OpenCode's built-in provider and work without an API key in this environment; free-model access is time-limited and may be rate-limited, and a rejected request is a model-availability failure, not a credential problem. Model choice and the fallback reason are recorded in `report.json` and `metadata.json`.
+The synthetic `HOME` and `XDG_DATA_HOME` hide the interactive OpenCode credential database. The free `opencode/deepseek-v4.1-flash-free` fallback uses OpenCode's built-in provider and works without an API key in this environment. Free-model access is time-limited and may be rate-limited; a rejected request is a model-availability failure, not a credential problem. Model choice and the fallback reason are recorded in `report.json` and `metadata.json`.
 
 ## Office-file fixtures (B34 and B35)
 

@@ -6,7 +6,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
-from model_constants import FALLBACK_MODEL_REF, LOCAL_MODEL_REF
+from model_constants import FALLBACK_MODEL_REF, LOCAL_MODEL_REF, OPENCODE_GO_MODEL_REF
 
 from skillkit.evals.runner import orchestrator, workspace
 from skillkit.evals.runner.driver import DriverResult
@@ -612,7 +612,7 @@ def test_run_case_passes_opencode_api_key_only_for_opencode_go(tmp_path, monkeyp
         run_id="R-GO",
         execute=capture_execute,
         agent_root=tmp_path / "agent",
-        default_model=FALLBACK_MODEL_REF,
+        default_model=OPENCODE_GO_MODEL_REF,
         model_reason="local-unreachable",
     )
     orchestrator.run_case(
@@ -627,7 +627,7 @@ def test_run_case_passes_opencode_api_key_only_for_opencode_go(tmp_path, monkeyp
     )
 
     assert len(seen_envs) == 2
-    assert seen_envs[0][0] == FALLBACK_MODEL_REF
+    assert seen_envs[0][0] == OPENCODE_GO_MODEL_REF
     assert seen_envs[0][1]["OPENCODE_API_KEY"] == "synthetic-opencode-key"
     assert seen_envs[1][0] == LOCAL_MODEL_REF
     assert "OPENCODE_API_KEY" not in seen_envs[1][1]
