@@ -1,7 +1,7 @@
 """Local-first model selection with a hosted fallback.
 
 The runner prefers the configured local llama-router model. When the local
-endpoint is unreachable or the model is absent, it uses OpenCode's free
+endpoint is unreachable or the model is absent, it uses OpenCode Go's
 DeepSeek V4.1 Flash model instead. The selection is made once per CLI
 invocation so a batch does not pay a connection timeout for every case.
 """
@@ -83,7 +83,7 @@ def host_for_model(model: str) -> str:
     """Return the evidence host label for a resolved model."""
     if model.startswith("llama-router/"):
         return "opencode/local-router"
-    if model.startswith("opencode/"):
+    if model.startswith(("opencode/", "opencode-go/")):
         return "opencode/console"
     provider = model.partition("/")[0] or "unknown"
     return f"opencode/{provider}"

@@ -3,8 +3,8 @@
 from dataclasses import dataclass
 from enum import StrEnum
 
-LOCAL_MODEL = "llama-router/qwen3.8-27b-q6"
-FALLBACK_MODEL = "opencode/deepseek-v4.1-flash-free"
+LOCAL_MODEL = "llama-router/qwen4-35b-a3b-ud@q6_k"
+FALLBACK_MODEL = "opencode-go/deepseek-v4.1-flash"
 DEFAULT_MODEL = LOCAL_MODEL
 DEFAULT_TIMEOUT_S = 600
 ROUTER_BASE_URL = "http://host.docker.internal:1235/v1"

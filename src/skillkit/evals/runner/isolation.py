@@ -24,9 +24,9 @@ BUILTIN_NETWORKS = frozenset({"bridge", "host", "none", "default"})
 _RESOURCE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$")
 
 # Only providers the controller can route through a trusted upstream.
-ALLOWED_MODEL_PROVIDERS = frozenset({"llama-router", "opencode"})
+ALLOWED_MODEL_PROVIDERS = frozenset({"llama-router", "opencode", "opencode-go"})
 
-_MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:#-]{0,127}$")
+_MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:#@-]{0,127}$")
 _SESSION_RE = re.compile(r"^ses_[A-Za-z0-9]{1,64}$")
 PROMPT_MAX_CHARS = 1_000_000
 

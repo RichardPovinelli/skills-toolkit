@@ -6,8 +6,8 @@ from skillkit.evals.runner import __main__ as runner_main
 from skillkit.evals.runner.model_selection import ModelChoice
 
 LOCAL_CHOICE = ModelChoice(
-    model="llama-router/qwen3.8-27b-q6",
-    requested="llama-router/qwen3.8-27b-q6",
+    model="llama-router/qwen4-35b-a3b-ud@q6_k",
+    requested="llama-router/qwen4-35b-a3b-ud@q6_k",
     reason="local-available",
 )
 

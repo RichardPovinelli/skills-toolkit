@@ -74,7 +74,7 @@ def test_created_container_is_hardened(tmp_path: Path) -> None:
             BindMount(paths["config"], "/home/evaluator/.config/opencode", read_only=True),
         ),
         trusted_roots=(paths["trusted"],),
-        model=ModelRef(provider="llama-router", name="qwen3.8-27b-q6"),
+        model=ModelRef(provider="llama-router", name="qwen4-35b-a3b-ud@q6_k"),
         name="skillkit-eval-integration",
         expected_image_id=image_id(client, image),
         env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/home/evaluator"},

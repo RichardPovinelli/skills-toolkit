@@ -290,12 +290,14 @@ def write_home_config(paths: RunPaths, model: str) -> None:
                 "}",
             ]
         )
-    elif provider == "opencode":
-        # Use the built-in OpenCode provider and free-model catalog. The
-        # synthetic HOME has no saved account; the free tier works without one.
+    elif provider in {"opencode", "opencode-go"}:
+        # Use OpenCode's built-in hosted provider. Host credentials stay
+        # outside the synthetic HOME (forwarded only via env when needed).
         config = '{\n  "$schema": "https://opencode.ai/config.json"\n}'
     else:
-        raise WorkspaceError(f"unsupported eval model provider {provider!r}: expected 'llama-router' or 'opencode'")
+        raise WorkspaceError(
+            f"unsupported eval model provider {provider!r}: expected 'llama-router', 'opencode', or 'opencode-go'"
+        )
     (home_config_dir / "opencode.jsonc").write_text(config, encoding="utf-8")
     if paths.case.exposure.full_catalog or paths.case.skill_routing:
         (home_config_dir / "AGENTS.md").write_text(SKILL_ROUTING_INSTRUCTION, encoding="utf-8")

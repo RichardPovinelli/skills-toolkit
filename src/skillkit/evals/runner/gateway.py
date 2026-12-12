@@ -61,7 +61,7 @@ FETCHING_FIELDS = frozenset(
 ALLOWED_ROLES = frozenset({"system", "developer", "user", "assistant", "tool"})
 ALLOWED_PART_TYPES = frozenset({"text"})
 
-_MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:#-]{0,127}$")
+_MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:#@-]{0,127}$")
 _UPSTREAM_RE = re.compile(r"^http://[A-Za-z0-9][A-Za-z0-9.-]*(?::\d{1,5})?(/[A-Za-z0-9._/-]*)?$")
 
 

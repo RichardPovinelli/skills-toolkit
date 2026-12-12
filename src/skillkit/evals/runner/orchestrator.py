@@ -133,11 +133,21 @@ def run_case(
             if turn_no == 1 and case.session_context:
                 delivered = "\n\n".join([*case.session_context, user_text])
             _append_turn_marker(events_path, turn_no, user_text)
+            extra_env = (
+                {"OPENCODE_API_KEY": os.environ["OPENCODE_API_KEY"]}
+                if case.model.startswith("opencode-go/") and os.environ.get("OPENCODE_API_KEY")
+                else {}
+            )
             result = execute(
                 prompt=delivered,
                 model=case.model,
                 cwd=paths.workspace_dir,
-                env={"PATH": os.environ.get("PATH", os.defpath), **workspace.home_env(paths), **(shim_env or {})},
+                env={
+                    "PATH": os.environ.get("PATH", os.defpath),
+                    **workspace.home_env(paths),
+                    **extra_env,
+                    **(shim_env or {}),
+                },
                 events_path=events_path,
                 stderr_path=paths.run_dir / "stderr.log",
                 timeout_s=case.timeout_s,

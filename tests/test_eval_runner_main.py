@@ -218,10 +218,10 @@ def test_skip_review_returns_result_without_starting_review(tmp_path, monkeypatc
     assert not (tmp_path / "reports").exists()
 
 
-def _choice(model="opencode/deepseek-v4.1-flash-free", reason="local-unreachable"):
+def _choice(model="opencode-go/deepseek-v4.1-flash", reason="local-unreachable"):
     return ModelChoice(
         model=model,
-        requested="llama-router/qwen3.8-27b-q6",
+        requested="llama-router/qwen4-35b-a3b-ud@q6_k",
         reason=reason,
     )
 
@@ -240,9 +240,9 @@ def test_main_passes_resolved_model_to_single_run_and_prints_selection(tmp_path,
         code = runner_main.main(["B98", "--skip-review"], repo_root=tmp_path)
 
     assert code == 0
-    assert seen["default_model"] == "opencode/deepseek-v4.1-flash-free"
+    assert seen["default_model"] == "opencode-go/deepseek-v4.1-flash"
     assert seen["model_reason"] == "local-unreachable"
-    assert "opencode/deepseek-v4.1-flash-free" in err.getvalue()
+    assert "opencode-go/deepseek-v4.1-flash" in err.getvalue()
 
 
 def test_main_model_flag_requests_an_explicit_model(tmp_path, monkeypatch):
@@ -262,12 +262,12 @@ def test_main_model_flag_requests_an_explicit_model(tmp_path, monkeypatch):
 
     assert (
         runner_main.main(
-            ["B98", "--model", "opencode/deepseek-v4.1-flash-free", "--skip-review"],
+            ["B98", "--model", "opencode-go/deepseek-v4.1-flash", "--skip-review"],
             repo_root=tmp_path,
         )
         == 0
     )
-    assert seen["requested"] == "opencode/deepseek-v4.1-flash-free"
+    assert seen["requested"] == "opencode-go/deepseek-v4.1-flash"
 
 
 def test_main_no_local_fallback_exits_two_before_running(tmp_path, monkeypatch):
@@ -285,7 +285,7 @@ def test_main_no_local_fallback_exits_two_before_running(tmp_path, monkeypatch):
     assert "local model" in err.getvalue().lower()
 
 
-def test_main_free_fallback_runs_without_credentials(tmp_path, monkeypatch):
+def test_main_hosted_fallback_uses_opencode_go(tmp_path, monkeypatch):
     monkeypatch.setattr(runner_main.model_selection, "resolve_model", lambda **kwargs: _choice())
     seen = {}
 
@@ -299,8 +299,8 @@ def test_main_free_fallback_runs_without_credentials(tmp_path, monkeypatch):
         code = runner_main.main(["B98", "--skip-review"], repo_root=tmp_path)
 
     assert code == 0
-    assert seen["default_model"] == "opencode/deepseek-v4.1-flash-free"
-    assert "opencode/deepseek-v4.1-flash-free" in err.getvalue()
+    assert seen["default_model"] == "opencode-go/deepseek-v4.1-flash"
+    assert "opencode-go/deepseek-v4.1-flash" in err.getvalue()
 
 
 def test_main_batch_passes_resolved_model_to_every_case(tmp_path, monkeypatch):
@@ -320,8 +320,8 @@ def test_main_batch_passes_resolved_model_to_every_case(tmp_path, monkeypatch):
 
     assert runner_main.main(["--all", "--skip-review"], repo_root=tmp_path) == 0
     assert seen == [
-        ("B02", "opencode/deepseek-v4.1-flash-free", "local-unreachable"),
-        ("B05", "opencode/deepseek-v4.1-flash-free", "local-unreachable"),
+        ("B02", "opencode-go/deepseek-v4.1-flash", "local-unreachable"),
+        ("B05", "opencode-go/deepseek-v4.1-flash", "local-unreachable"),
     ]
 
 

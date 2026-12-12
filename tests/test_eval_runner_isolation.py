@@ -66,7 +66,7 @@ def make_config(tmp_path: Path, **overrides: object) -> IsolationConfig:
         network="skillkit-internal-7617",
         mounts=required_mounts(paths),
         trusted_roots=(paths["trusted"],),
-        model=ModelRef(provider="llama-router", name="qwen3.8-27b-q6"),
+        model=ModelRef(provider="llama-router", name="qwen4-35b-a3b-ud@q6_k"),
         expected_image_id=DIGEST,
         env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/home/evaluator"},
         labels={"skillkit.run": "R1"},
@@ -127,7 +127,7 @@ def test_builds_hardened_docker_argv(tmp_path: Path) -> None:
         "json",
         "--standalone",
         "-m",
-        "llama-router/qwen3.8-27b-q6",
+        "llama-router/qwen4-35b-a3b-ud@q6_k",
         "--",
         "do the task",
     ]
@@ -237,7 +237,8 @@ def test_model_reference_is_validated(tmp_path: Path, provider: str, name: str) 
         isolation.build_evaluator_argv(make_config(tmp_path, model=ModelRef(provider=provider, name=name)), "p")
 
     for good_provider, good_name in (
-        ("llama-router", "qwen3.8-27b-q6"),
+        ("llama-router", "qwen4-35b-a3b-ud@q6_k"),
+        ("opencode-go", "deepseek-v4.1-flash"),
         ("opencode", "deepseek-v4.1-flash-free"),
     ):
         argv = isolation.build_evaluator_argv(

@@ -419,7 +419,7 @@ def test_review_analysis_uses_report_model_and_skips_hosted_runs(tmp_path, openc
         runs_dir,
         "20261011T020000Z-B98",
         "PASS",
-        model="opencode/deepseek-v4.1-flash-free",
+        model="opencode-go/deepseek-v4.1-flash",
     )
     called = False
 

@@ -196,17 +196,22 @@ def test_write_home_config_writes_skill_routing_for_case_opt_in(
     assert "Before starting a task" in instruction
 
 
-def test_write_home_config_uses_builtin_opencode_provider_for_free_model(
+@pytest.mark.parametrize(
+    "hosted_model",
+    ["opencode-go/deepseek-v4.1-flash", "opencode/deepseek-v4.1-flash-free"],
+)
+def test_write_home_config_uses_builtin_opencode_provider_for_hosted_models(
     tmp_path: Path,
+    hosted_model: str,
 ) -> None:
     paths = build(tmp_path)
 
-    workspace.write_home_config(paths, "opencode/deepseek-v4.1-flash-free")
+    workspace.write_home_config(paths, hosted_model)
 
     config_text = (paths.home_dir / ".config" / "opencode" / "opencode.jsonc").read_text(encoding="utf-8")
     assert "host.docker.internal" not in config_text
     assert "apiKey" not in config_text
-    assert "opencode-go" not in config_text
+    assert "llama-router" not in config_text
 
 
 def test_write_home_config_rejects_unsupported_provider(tmp_path: Path) -> None:

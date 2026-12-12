@@ -21,6 +21,7 @@ from pathlib import Path, PurePosixPath
 
 from skillkit.evals.runner import batch, spec, transcript
 from skillkit.evals.runner.layout import CollectionLayout
+from skillkit.evals.runner.types import LOCAL_MODEL
 
 SCORE_FIELDS = ("owner-routing", "execution", "technical-correctness", "notes")
 
@@ -282,7 +283,7 @@ def _model_analysis_text(case_id: str, case, done, report: dict) -> str:
         raise RuntimeError("no completed run available")
 
     report_model = report.get("model") if isinstance(report, dict) else None
-    model_name = report_model or getattr(case, "model", "") or "llama-router/qwen3.8-27b-q6"
+    model_name = report_model or getattr(case, "model", "") or LOCAL_MODEL
     if not model_name.startswith("llama-router/"):
         raise RuntimeError("analysis unavailable: review analysis is local-only")
     if not shutil.which("opencode"):

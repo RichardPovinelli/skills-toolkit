@@ -17,7 +17,7 @@ import pytest
 from skillkit.evals.runner import gateway
 from skillkit.evals.runner.gateway import GatewayConfig, UpstreamResponse
 
-ALLOWED = ("qwen3.8-27b-q6",)
+ALLOWED = ("qwen4-35b-a3b-ud@q6_k",)
 
 
 def config(**overrides: object) -> GatewayConfig:
@@ -72,7 +72,7 @@ class Server:
             connection.close()
 
 
-def chat(model: str = "qwen3.8-27b-q6", **fields: object) -> bytes:
+def chat(model: str = "qwen4-35b-a3b-ud@q6_k", **fields: object) -> bytes:
     payload = {"model": model, "messages": [{"role": "user", "content": "hi"}]}
     payload.update(fields)
     return json.dumps(payload).encode()
@@ -120,17 +120,17 @@ def test_model_list_is_static_and_sanitized() -> None:
     [
         b"{",
         b"[]",
-        b'{"model": "qwen3.8-27b-q6", "model": "other", "messages": []}',
+        b'{"model": "qwen4-35b-a3b-ud@q6_k", "model": "other", "messages": []}',
         b'{"messages": [{"role": "user", "content": "hi"}]}',
-        b'{"model": "qwen3.8-27b-q6"}',
-        b'{"model": "qwen3.8-27b-q6", "messages": [{"role": "user"}]}',
-        b'{"model": "qwen3.8-27b-q6", "messages": [{"role": "user", "content": 5}]}',
-        b'{"model": "qwen3.8-27b-q6", "messages": [{"role": "user", "content": "hi"}], "n": 2}',
-        b'{"model": "qwen3.8-27b-q6", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 9999}',
-        b'{"model": "qwen3.8-27b-q6", "messages": [{"role": "user", "content": "hi"}], "stream": "yes"}',
-        b'{"model": "qwen3.8-27b-q6", "messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "http://x/y.png"}}]}]}',
-        b'{"model": "qwen3.8-27b-q6", "messages": [{"role": "user", "content": [{"type": "file", "file": {"file_id": "f"}}]}]}',
-        b'{"model": "qwen3.8-27b-q6", "messages": [{"role": "user", "content": "hi"}], "url": "http://evil"}',
+        b'{"model": "qwen4-35b-a3b-ud@q6_k"}',
+        b'{"model": "qwen4-35b-a3b-ud@q6_k", "messages": [{"role": "user"}]}',
+        b'{"model": "qwen4-35b-a3b-ud@q6_k", "messages": [{"role": "user", "content": 5}]}',
+        b'{"model": "qwen4-35b-a3b-ud@q6_k", "messages": [{"role": "user", "content": "hi"}], "n": 2}',
+        b'{"model": "qwen4-35b-a3b-ud@q6_k", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 9999}',
+        b'{"model": "qwen4-35b-a3b-ud@q6_k", "messages": [{"role": "user", "content": "hi"}], "stream": "yes"}',
+        b'{"model": "qwen4-35b-a3b-ud@q6_k", "messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "http://x/y.png"}}]}]}',
+        b'{"model": "qwen4-35b-a3b-ud@q6_k", "messages": [{"role": "user", "content": [{"type": "file", "file": {"file_id": "f"}}]}]}',
+        b'{"model": "qwen4-35b-a3b-ud@q6_k", "messages": [{"role": "user", "content": "hi"}], "url": "http://evil"}',
         b"x" * 5000,
     ],
 )
@@ -178,7 +178,7 @@ def test_allowed_request_reaches_fixed_upstream_with_clean_body() -> None:
         assert json.loads(response) == {"id": "x"}
         assert len(server.calls) == 1
         forwarded = server.calls[0]["body"]
-        assert forwarded["model"] == "qwen3.8-27b-q6"
+        assert forwarded["model"] == "qwen4-35b-a3b-ud@q6_k"
         assert forwarded["tools"][0]["function"]["name"] == "read"
         assert "Authorization" not in json.dumps(forwarded)
 
@@ -243,7 +243,7 @@ def test_decisions_are_logged_without_prompts() -> None:
 
     assert [entry["decision"] for entry in log] == ["allow", "reject"]
     assert log[0]["route"] == "/v1/chat/completions"
-    assert log[0]["model"] == "qwen3.8-27b-q6"
+    assert log[0]["model"] == "qwen4-35b-a3b-ud@q6_k"
     assert log[1]["status"] == 400
     assert "hi" not in json.dumps(log)
 

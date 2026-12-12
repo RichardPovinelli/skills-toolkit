@@ -416,21 +416,21 @@ def test_run_case_uses_default_model_override_and_records_selection(tmp_path):
         run_id="R11",
         execute=make_executor([skill_line()]),
         agent_root=tmp_path / "agent",
-        default_model="opencode/deepseek-v4.1-flash-free",
+        default_model="opencode-go/deepseek-v4.1-flash",
         model_reason="local-unreachable",
     )
 
     run = tmp_path / "runs" / "R11"
     report = json.loads((run / "report.json").read_text(encoding="utf-8"))
     metadata = json.loads((run / "metadata.json").read_text(encoding="utf-8"))
-    assert report["model"] == "opencode/deepseek-v4.1-flash-free"
+    assert report["model"] == "opencode-go/deepseek-v4.1-flash"
     assert report["host"] == "opencode/console"
     assert report["model_selection"] == {
-        "requested": "llama-router/qwen3.8-27b-q6",
-        "resolved": "opencode/deepseek-v4.1-flash-free",
+        "requested": "llama-router/qwen4-35b-a3b-ud@q6_k",
+        "resolved": "opencode-go/deepseek-v4.1-flash",
         "reason": "local-unreachable",
     }
-    assert metadata["model"] == "opencode/deepseek-v4.1-flash-free"
+    assert metadata["model"] == "opencode-go/deepseek-v4.1-flash"
     assert metadata["model_selection"] == report["model_selection"]
     assert any("model-fallback" in item for item in metadata["deviations"])
 
@@ -450,7 +450,7 @@ def test_run_case_keeps_explicit_case_model_when_default_is_provided(tmp_path):
         run_id="R12",
         execute=make_executor([]),
         agent_root=tmp_path / "agent",
-        default_model="opencode/deepseek-v4.1-flash-free",
+        default_model="opencode-go/deepseek-v4.1-flash",
         model_reason="local-unreachable",
     )
 
@@ -591,3 +591,42 @@ def test_verdict_records_isolated_controls_and_indeterminate_audit(tmp_path):
     assert payload["provenance"]["image"].startswith("skillkit-eval@sha256:")
     assert payload["dimensions"]["audit"] == "INDETERMINATE"
     assert payload["overall"] == "INDETERMINATE"
+
+
+def test_run_case_passes_opencode_api_key_only_for_opencode_go(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENCODE_API_KEY", "synthetic-opencode-key")
+    seen_envs: list[tuple[str, dict[str, str]]] = []
+    delegate = make_executor([skill_line()])
+
+    def capture_execute(**kwargs):
+        seen_envs.append((kwargs["model"], kwargs["env"]))
+        return delegate(**kwargs)
+
+    repo = make_repo(tmp_path)
+    write_case(repo)
+    orchestrator.run_case(
+        "B98",
+        repo,
+        tmp_path / "runs",
+        run_id="R-GO",
+        execute=capture_execute,
+        agent_root=tmp_path / "agent",
+        default_model="opencode-go/deepseek-v4.1-flash",
+        model_reason="local-unreachable",
+    )
+    orchestrator.run_case(
+        "B98",
+        repo,
+        tmp_path / "runs",
+        run_id="R-LOCAL",
+        execute=capture_execute,
+        agent_root=tmp_path / "agent",
+        default_model="llama-router/qwen4-35b-a3b-ud@q6_k",
+        model_reason="local-available",
+    )
+
+    assert len(seen_envs) == 2
+    assert seen_envs[0][0] == "opencode-go/deepseek-v4.1-flash"
+    assert seen_envs[0][1]["OPENCODE_API_KEY"] == "synthetic-opencode-key"
+    assert seen_envs[1][0] == "llama-router/qwen4-35b-a3b-ud@q6_k"
+    assert "OPENCODE_API_KEY" not in seen_envs[1][1]

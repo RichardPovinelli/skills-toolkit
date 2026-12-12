@@ -37,7 +37,7 @@ def test_load_case_applies_default_model_and_timeout(tmp_path: Path) -> None:
 
     case = spec.load_case("B98", cases_dir)
 
-    assert case.model == "llama-router/qwen3.8-27b-q6"
+    assert case.model == "llama-router/qwen4-35b-a3b-ud@q6_k"
     assert case.timeout_s == 600
 
 
