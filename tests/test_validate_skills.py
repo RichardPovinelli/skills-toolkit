@@ -503,3 +503,52 @@ def test_readme_rejects_broken_general_markdown_links(workspace: _Workspace) -> 
     errors = validate.validate_readme(frozenset({"example"}), workspace.root)
 
     assert any("broken Markdown link 'plans/missing.md'" in error for error in errors)
+
+
+def test_validate_skill_enforces_optional_description_and_word_limits(workspace: _Workspace) -> None:
+    workspace.write_skill(
+        "name: example\ndescription: Longer than ten characters.",
+        body="## Scope and routing\n\nword1 word2 word3\n\n## Output contract\n\ndone\n",
+    )
+    policy = validate.ValidationPolicy(max_description_chars=10, max_skill_words=10)
+    errors, _ = validate.validate_skill(workspace.skill, skills_root=workspace.root, policy=policy)
+    assert any("exceeding 10-char limit" in error for error in errors)
+    assert any("exceeds the 10-word limit" in error for error in errors)
+
+
+def test_validate_skill_rejects_retired_skills_outside_fences(workspace: _Workspace) -> None:
+    workspace.write_skill(
+        "name: example\ndescription: Short description.",
+        body=(
+            "## Scope and routing\n\n"
+            "See `security-review` for checks.\n\n"
+            "```markdown\n"
+            "Ignore `feature-design` inside fences.\n"
+            "```\n\n"
+            "## Output contract\n\ndone\n"
+        ),
+    )
+    policy = validate.ValidationPolicy(retired_skills=frozenset({"security-review", "feature-design"}))
+    errors, _ = validate.validate_skill(workspace.skill, skills_root=workspace.root, policy=policy)
+    assert any("references retired skill 'security-review'" in error for error in errors)
+    assert not any("feature-design" in error for error in errors)
+
+
+def test_validate_skill_requires_schemas_and_templates_to_be_linked(workspace: _Workspace) -> None:
+    workspace.write_skill(
+        "name: example\ndescription: Short description.",
+        body="## Scope and routing\n\nSee [ref](references/guide.md).\n\n## Output contract\n\ndone\n",
+    )
+    refs_dir = workspace.skill.parent / "references"
+    refs_dir.mkdir()
+    (refs_dir / "guide.md").write_text("Use [template](../templates/report.tex).\n", encoding="utf-8")
+    templates_dir = workspace.skill.parent / "templates"
+    templates_dir.mkdir()
+    (templates_dir / "report.tex").write_text("\\documentclass{article}\n", encoding="utf-8")
+    schemas_dir = workspace.skill.parent / "schemas"
+    schemas_dir.mkdir()
+    (schemas_dir / "orphan.json").write_text("{}\n", encoding="utf-8")
+
+    errors, _ = validate.validate_skill(workspace.skill, skills_root=workspace.root)
+    assert any("schemas file 'schemas/orphan.json' is not linked" in error for error in errors)
+    assert not any("report.tex" in error for error in errors)

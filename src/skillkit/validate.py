@@ -29,6 +29,7 @@ MARKDOWN_LINK: re.Pattern[str] = re.compile(r"\[[^]]+\]\(([^)#]+\.md)(?:#[^)]*)?
 ASSET_LINK: re.Pattern[str] = re.compile(
     r"\[[^]]+\]\(([^)#]+\.(?:json|tex|ini|sh|ps1|py|toml|ya?ml))(?:#[^)]*)?\)"
 )
+GENERIC_LINK: re.Pattern[str] = re.compile(r"\[[^]]+\]\(([^)#]+)(?:#[^)]*)?\)")
 MATRIX_SKILL: re.Pattern[str] = re.compile(r"`([A-Za-z0-9_-]+)`")
 MATRIX_COMPANION: re.Pattern[str] = re.compile(r"`([A-Za-z0-9_-]+)`(?: \([^`]*\))?")
 type JsonValue = dict[str, Any] | list[Any] | str | int | float | bool | None
@@ -74,6 +75,16 @@ def _optional_path(value: object) -> str | None:
     return str(value)
 
 
+def _optional_positive_int(value: object) -> int | None:
+    """Numeric limit fields disable a check when absent, empty, or non-positive."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        raise TypeError(f"Expected integer limit, got {type(value).__name__}")
+    limit = int(value)
+    return limit if limit > 0 else None
+
+
 @dataclass(frozen=True)
 class ValidationPolicy:
     """Collection-specific limits and companion documents.
@@ -85,6 +96,8 @@ class ValidationPolicy:
 
     max_skill_lines: int = 499
     max_reference_lines: int = 100
+    max_description_chars: int | None = None
+    max_skill_words: int | None = None
     allowed_frontmatter: frozenset[str] = frozenset({"name", "description"})
     required_headings: tuple[str, ...] = ("## Scope and routing", "## Output contract")
     rejected_headings: tuple[tuple[str, str], ...] = (("## Scope", "## Scope and routing"),)
@@ -94,6 +107,7 @@ class ValidationPolicy:
     manifests: tuple[str, ...] = DEFAULT_MANIFESTS
     policy_checks: tuple[PolicyCheck, ...] = POLICY_CHECKS
     warn_cross_skill_references: bool = False
+    retired_skills: frozenset[str] = frozenset()
 
     @classmethod
     def from_file(cls, path: Path) -> ValidationPolicy:
@@ -111,6 +125,10 @@ class ValidationPolicy:
         return cls(
             max_skill_lines=int(raw.get("max_skill_lines", defaults.max_skill_lines)),
             max_reference_lines=int(raw.get("max_reference_lines", defaults.max_reference_lines)),
+            max_description_chars=_optional_positive_int(
+                raw.get("max_description_chars", defaults.max_description_chars)
+            ),
+            max_skill_words=_optional_positive_int(raw.get("max_skill_words", defaults.max_skill_words)),
             allowed_frontmatter=frozenset(
                 str(key) for key in raw.get("allowed_frontmatter", defaults.allowed_frontmatter)
             ),
@@ -129,6 +147,7 @@ class ValidationPolicy:
             warn_cross_skill_references=bool(
                 raw.get("warn_cross_skill_references", defaults.warn_cross_skill_references)
             ),
+            retired_skills=frozenset(str(name) for name in raw.get("retired_skills", defaults.retired_skills)),
         )
 
 
@@ -267,12 +286,21 @@ def validate_skill(
         errors.append(f"{path}: missing frontmatter keys: {', '.join(sorted(missing))}")
     if metadata.get("name") != skill_name:
         errors.append(f"{path}: name must match directory {skill_name!r}")
-    if not metadata.get("description", "").strip():
+    description_text = metadata.get("description", "").strip()
+    if not description_text:
         errors.append(f"{path}: description must not be empty")
+    elif policy.max_description_chars is not None and len(description_text) > policy.max_description_chars:
+        errors.append(
+            f"{path}: description is {len(description_text)} chars, exceeding {policy.max_description_chars}-char limit"
+        )
 
     line_count = len(text.splitlines())
     if line_count > policy.max_skill_lines:
         errors.append(f"{path}: {line_count} lines exceeds the {policy.max_skill_lines}-line limit")
+    if policy.max_skill_words is not None:
+        word_count = len(text.split())
+        if word_count > policy.max_skill_words:
+            errors.append(f"{path}: {word_count} words exceeds the {policy.max_skill_words}-word limit")
 
     markdown_files = [path]
     references = path.parent / "references"
@@ -282,24 +310,36 @@ def validate_skill(
     if checklists.exists():
         markdown_files.extend(sorted(checklists.glob("*.md")))
 
+    resolved_links: set[Path] = set()
     for markdown_path in markdown_files:
         markdown_text = markdown_path.read_text()
+        unfenced_text = _text_outside_fences(markdown_text)
         link_targets = cast("list[str]", MARKDOWN_LINK.findall(markdown_text))
         for target in link_targets:
             if urlsplit(target).scheme:
                 continue
             resolved = (markdown_path.parent / target).resolve()
+            resolved_links.add(resolved)
             if not resolved.exists():
                 errors.append(f"{markdown_path}: broken Markdown link {target!r}")
-        for target in cast("list[str]", ASSET_LINK.findall(_text_outside_fences(markdown_text))):
+        for target in cast("list[str]", ASSET_LINK.findall(unfenced_text)):
             if urlsplit(target).scheme:
                 continue
             resolved = (markdown_path.parent / target).resolve()
+            resolved_links.add(resolved)
             if not resolved.exists():
                 errors.append(f"{markdown_path}: broken asset link {target!r}")
+        for target in cast("list[str]", GENERIC_LINK.findall(unfenced_text)):
+            if urlsplit(target).scheme:
+                continue
+            resolved_links.add((markdown_path.parent / target).resolve())
         if policy.warn_cross_skill_references:
-            for target in cast("list[str]", CROSS_SKILL_REF_LINK.findall(_text_outside_fences(markdown_text))):
+            for target in cast("list[str]", CROSS_SKILL_REF_LINK.findall(unfenced_text)):
                 warnings.append(f"{markdown_path}: cross-skill reference reach-in {target!r}")
+        if policy.retired_skills:
+            for mentioned in sorted(set(cast("list[str]", MATRIX_SKILL.findall(unfenced_text)))):
+                if mentioned in policy.retired_skills:
+                    errors.append(f"{markdown_path}: references retired skill {mentioned!r}")
 
     known_skills = _skill_names_in(skills_root) if skills_root is not None else frozenset()
     for target in SKILL_LINK.findall(text):
@@ -323,6 +363,17 @@ def validate_skill(
             if len(checklist_lines) > policy.max_reference_lines and "## Contents" not in checklist_lines:
                 errors.append(
                     f"{checklist}: checklists over {policy.max_reference_lines} lines require a Contents section"
+                )
+    for asset_dir_name in ("schemas", "templates"):
+        asset_dir = path.parent / asset_dir_name
+        if not asset_dir.is_dir():
+            continue
+        for asset in sorted(asset_dir.rglob("*")):
+            if not asset.is_file():
+                continue
+            if asset.resolve() not in resolved_links:
+                errors.append(
+                    f"{path}: {asset_dir_name} file {asset.relative_to(path.parent).as_posix()!r} is not linked from skill Markdown"
                 )
 
     for check in policy.policy_checks:
