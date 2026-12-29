@@ -239,9 +239,7 @@ def events_from_lifecycle(path: Path) -> tuple[tuple[AuditEvent, ...], list[str]
     return tuple(events), problems
 
 
-def events_from_syscall_log(
-    path: Path, key: str
-) -> tuple[tuple[AuditEvent, ...], list[str], bool]:
+def events_from_syscall_log(path: Path, key: str) -> tuple[tuple[AuditEvent, ...], list[str], bool]:
     """Verify signed syscall records from the container-local audit wrapper.
 
     Only lines carrying a valid HMAC for ``key`` are trusted; agent-written

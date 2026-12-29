@@ -86,7 +86,9 @@ def test_forged_syscall_lines_are_ignored_and_reported(tmp_path: Path) -> None:
                     },
                 ),
                 'SKILLKIT_AUDIT {"seq": 3, "event": "syscall", "subject": "/forged", "outcome": "allowed"}',
-                "SKILLKIT_AUDIT " + "0" * 64 + ' {"seq": 4, "event": "syscall", "subject": "/forged2", "outcome": "allowed"}',
+                "SKILLKIT_AUDIT "
+                + "0" * 64
+                + ' {"seq": 4, "event": "syscall", "subject": "/forged2", "outcome": "allowed"}',
                 signed(KEY, {"seq": 5, "event": "audit_end", "child_exit": 0, "truncated": False}),
             ]
         )
@@ -122,9 +124,7 @@ def test_multichannel_sequences_do_not_create_false_gaps() -> None:
 
     summary = audit.summarize(
         events,
-        coverage_value=audit.coverage(
-            {Channel.GATEWAY: True, Channel.LIFECYCLE: True, Channel.SYSCALL: True}
-        ),
+        coverage_value=audit.coverage({Channel.GATEWAY: True, Channel.LIFECYCLE: True, Channel.SYSCALL: True}),
     )
 
     assert summary.status == audit.Status.OK

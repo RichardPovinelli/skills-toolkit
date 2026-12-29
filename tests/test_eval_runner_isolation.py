@@ -175,12 +175,16 @@ def test_unpinned_image_is_rejected(tmp_path: Path) -> None:
     id_verified = make_config(tmp_path, expected_image_id=digest)
     unpinned = make_config(tmp_path, expected_image_id=None)
 
-    assert isolation.build_evaluator_argv(pinned, "p")[
-        isolation.build_evaluator_argv(pinned, "p").index("python") - 1
-    ] == f"skillkit-eval@{digest}"
-    assert isolation.build_evaluator_argv(id_verified, "p")[
-        isolation.build_evaluator_argv(id_verified, "p").index("python") - 1
-    ] == "skillkit-eval:0.1.0"
+    assert (
+        isolation.build_evaluator_argv(pinned, "p")[isolation.build_evaluator_argv(pinned, "p").index("python") - 1]
+        == f"skillkit-eval@{digest}"
+    )
+    assert (
+        isolation.build_evaluator_argv(id_verified, "p")[
+            isolation.build_evaluator_argv(id_verified, "p").index("python") - 1
+        ]
+        == "skillkit-eval:0.1.0"
+    )
 
     with pytest.raises(IsolationError, match="pinned"):
         isolation.build_evaluator_argv(unpinned, "p")
