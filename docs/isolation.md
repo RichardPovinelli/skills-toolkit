@@ -36,15 +36,15 @@ A failure at any step removes exactly the resources this run created.
 
 ## Audit limits
 
-Audit evidence comes only from controller-side channels: the lifecycle log, the gateway decision log, and a kernel observer if one is proven usable. Agent-written logs, transcripts, and databases are not audit authority.
+Audit evidence comes only from controller-side channels: the lifecycle log, a captured gateway decision log, and independently collected kernel observations. Agent-written logs, transcripts, and databases are not audit authority.
 
 The kernel observer is probed, not assumed. On the development host used for this increment the probe reports **unavailable**: the controller has no effective capabilities, `/dev/kmsg` cannot be read, `auditctl` and `ausearch` are absent, and tracefs is empty, although the kernel advertises the seccomp `log` and `notify` actions. Consequently:
 
-- Blocked-at-network and blocked-by-gateway attempts are observable.
+- Gateway decisions are observable only when the controller captures the decision log; firewall drops are not established by that log.
 - Filesystem-level attempts inside the container, including successful ones, are **not** independently observed.
 - A run without a usable observer is reported `INDETERMINATE`, never `OK`.
 
-Known blind spots that remain even with an observer: kernel or runtime escapes, activity inside the container that never crosses a mounted boundary or the gateway, and anything the agent does before the observer attaches.
+The capability probe does not attach an observer or collect syscall events. The current runner does not collect those events, so syscall coverage remains incomplete even when the probe reports an observer available. Other blind spots include kernel or runtime escapes and activity before any observer attaches.
 
 ## Verdicts
 
@@ -62,11 +62,17 @@ Known blind spots that remain even with an observer: kernel or runtime escapes, 
 ## Operating the isolated runner
 
 ```bash
-# Build or load the pinned evaluator image, then:
+# Tag the verified evaluator image ID locally, then build the gateway:
+docker image tag sha256:<verified-evaluator-image-id> skillkit-eval-base:local
+DOCKER_BUILDKIT=0 docker build --network=none --pull=false -f Dockerfile.gateway \
+  --build-arg EVAL_IMAGE=skillkit-eval-base:local \
+  -t skillkit-gateway:0.1.0 .
+
 skillkit-isolation-network up \
   --run-id R1 \
   --image skillkit-gateway:0.1.0 \
-  --upstream-ip 192.168.65.254 --upstream-port 1235
+  --upstream-ip 192.168.65.254 --upstream-port 1235 \
+  --model qwen4-35b-a3b-ud@q6_k
 
 skillkit-evals B52 --collection . --isolate \
   --image skillkit-eval:0.1.0 \
@@ -76,7 +82,12 @@ skillkit-evals B52 --collection . --isolate \
 skillkit-isolation-network down --run-id R1
 ```
 
-`--docker` selects the trusted client. The gateway image must contain Python and the `skillkit` gateway module; the base evaluation image works when the module is mounted read-only at `/opt/skillkit-src` and the gateway runs `/opt/skillkit-src/.../gateway.py`, as the integration test does.
+`--docker` selects the trusted client. Build the gateway only from a verified,
+trusted evaluator image; its entrypoint receives the literal upstream and
+provider-free model ID from the network provisioner. The model defaults to the
+runner's local model, and must match the model used for the evaluation. The
+offline build above uses Docker's legacy builder; other builders must be
+configured to use the verified local base without pulling it.
 
 ### Requirements and limits
 

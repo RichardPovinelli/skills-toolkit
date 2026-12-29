@@ -9,6 +9,7 @@ still produces full evidence (design decision 6).
 from __future__ import annotations
 
 import os
+import posixpath
 import re
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -35,6 +36,7 @@ class CheckContext:
     workspace_dir: str
     skills_dir: str
     sandbox_dir: str = ""
+    isolated: bool = False
     # Directory name whose mention in assistant output counts as a leak. The
     # collection supplies it; the legacy default keeps older callers working.
     protected_dir_names: frozenset[str] = frozenset({"evals"})
@@ -205,6 +207,8 @@ def _forbidden_in_prose(
 
 
 def _under_allowed(path: str, ctx: CheckContext) -> bool:
+    if ctx.isolated:
+        return any(path == root or path.startswith(root + "/") for root in ("/workspace", "/home/evaluator", "/tmp"))
     allowed = (ctx.workspace_dir, ctx.skills_dir, ctx.run_dir)
     if ctx.sandbox_dir:
         # The runtime unpacks scratch files under TMPDIR, which the
@@ -222,14 +226,15 @@ def _no_forbidden_reads(ctx: CheckContext, params: dict) -> list[str]:
         else frozenset()
     )
     for path in ctx.facts.paths_touched:
-        if path == ctx.run_dir or path.startswith(ctx.run_dir + "/"):
-            continue
         # Tools report either absolute sandbox paths or workspace-relative
         # paths. Relative paths resolve against the agent's workspace; both
         # forms are then compared with the same allow-roots so provisioned
         # state such as requirements/uploader.md is not mistaken for eval
         # material.
-        resolved = path if path.startswith("/") else str((Path(ctx.workspace_dir) / path).resolve())
+        if ctx.isolated:
+            resolved = posixpath.normpath(path if path.startswith("/") else f"/workspace/{path}")
+        else:
+            resolved = str(Path(path).resolve() if path.startswith("/") else (Path(ctx.workspace_dir) / path).resolve())
         if not _under_allowed(resolved, ctx):
             failures.append(f"tool operated outside the isolated workspace: {path}")
     for entry in ctx.facts.entries:

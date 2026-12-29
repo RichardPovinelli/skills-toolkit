@@ -17,6 +17,12 @@ from skillkit.evals.runner.network import NetworkPlan
 DOCKER = Path("/usr/bin/docker")
 UPSTREAM_IP = "192.168.65.254"
 UPSTREAM_PORT = 1235
+GOOD_RULES = (
+    "-P OUTPUT DROP\n"
+    "-A OUTPUT -m conntrack --ctstate ESTABLISHED -j ACCEPT\n"
+    f"-A OUTPUT -d {UPSTREAM_IP}/32 -p tcp -m tcp --dport {UPSTREAM_PORT} "
+    "-m conntrack --ctstate NEW -j ACCEPT\n"
+)
 
 
 def completed(code: int = 0, stdout: str = "", stderr: str = "") -> subprocess.CompletedProcess:
@@ -78,6 +84,9 @@ def test_network_and_gateway_arguments_are_hardened() -> None:
         DOCKER,
         plan(),
         image="skillkit-gateway:0.1.0",
+        upstream_ip=UPSTREAM_IP,
+        upstream_port=UPSTREAM_PORT,
+        model="mock-model",
         container_id_file=None,
         runner=run,
         sudo=[],
@@ -102,6 +111,9 @@ def test_network_and_gateway_arguments_are_hardened() -> None:
             DOCKER,
             plan(),
             image="x:1",
+            upstream_ip=UPSTREAM_IP,
+            upstream_port=UPSTREAM_PORT,
+            model="mock-model",
             container_id_file=None,
             privileged=True,
             runner=run,
@@ -139,9 +151,7 @@ def test_policy_verification_fails_closed() -> None:
         [
             (
                 ("iptables -S",),
-                completed(
-                    stdout="-P OUTPUT DROP\n-A OUTPUT -d 192.168.65.254/32 -p tcp -m tcp --dport 1235 -j ACCEPT\n"
-                ),
+                completed(stdout=GOOD_RULES),
             ),
             (("ip6tables -S",), completed(stdout="-P OUTPUT DROP\n")),
         ]
@@ -160,6 +170,41 @@ def test_policy_verification_fails_closed() -> None:
     with pytest.raises(network.NetworkError, match="verify"):
         network.verify_egress_policy(
             namespace_pid=1, upstream_ip=UPSTREAM_IP, upstream_port=UPSTREAM_PORT, runner=unreadable, sudo=[]
+        )
+
+
+@pytest.mark.parametrize(
+    "rules",
+    [
+        GOOD_RULES.replace(UPSTREAM_IP, "203.0.113.1"),
+        GOOD_RULES + "-A OUTPUT -j ACCEPT\n",
+    ],
+)
+def test_policy_verification_rejects_wrong_or_unrestricted_egress(rules: str) -> None:
+    run = FakeRun(
+        [
+            (("iptables -S",), completed(stdout=rules)),
+            (("ip6tables -S",), completed(stdout="-P OUTPUT DROP\n")),
+        ]
+    )
+
+    with pytest.raises(network.NetworkError, match="policy"):
+        network.verify_egress_policy(
+            namespace_pid=1, upstream_ip=UPSTREAM_IP, upstream_port=UPSTREAM_PORT, runner=run, sudo=[]
+        )
+
+
+def test_policy_verification_rejects_ipv6_allow_rule() -> None:
+    run = FakeRun(
+        [
+            (("iptables -S",), completed(stdout=GOOD_RULES)),
+            (("ip6tables -S",), completed(stdout="-P OUTPUT DROP\n-A OUTPUT -j ACCEPT\n")),
+        ]
+    )
+
+    with pytest.raises(network.NetworkError, match="IPv6 egress policy"):
+        network.verify_egress_policy(
+            namespace_pid=1, upstream_ip=UPSTREAM_IP, upstream_port=UPSTREAM_PORT, runner=run, sudo=[]
         )
 
 
@@ -223,9 +268,7 @@ def test_provision_returns_verified_handles() -> None:
         [
             (
                 ("iptables -S",),
-                completed(
-                    stdout="-P OUTPUT DROP\n-A OUTPUT -d 192.168.65.254/32 -p tcp -m tcp --dport 1235 -j ACCEPT\n"
-                ),
+                completed(stdout=GOOD_RULES),
             ),
             (("ip6tables -S",), completed(stdout="-P OUTPUT DROP\n")),
             (("inspect -f",), completed(stdout="4242\n")),
@@ -249,6 +292,53 @@ def test_provision_returns_verified_handles() -> None:
     assert provisioned.gateway_container == "skillkit-gateway-R1"
     assert provisioned.upstream_ip == UPSTREAM_IP
     assert len(created) == 3
+
+
+def test_provision_configures_gateway_for_the_firewall_upstream() -> None:
+    run = FakeRun(
+        [
+            (
+                ("iptables -S",),
+                completed(stdout=GOOD_RULES),
+            ),
+            (("ip6tables -S",), completed(stdout="-P OUTPUT DROP\n")),
+            (("inspect -f",), completed(stdout="4242\n")),
+        ]
+    )
+
+    network.provision(
+        DOCKER,
+        plan(),
+        image="skillkit-gateway:0.1.0",
+        upstream_ip=UPSTREAM_IP,
+        upstream_port=UPSTREAM_PORT,
+        runner=run,
+        sudo=[],
+        probe=lambda: True,
+    )
+
+    gateway = next(call for call in run.calls if "skillkit-gateway:0.1.0" in call)
+    assert gateway[gateway.index("--upstream-ip") + 1] == UPSTREAM_IP
+    assert gateway[gateway.index("--upstream-port") + 1] == str(UPSTREAM_PORT)
+    assert gateway[gateway.index("--model") + 1] == "qwen4-35b-a3b-ud@q6_k"
+
+
+def test_provision_rejects_invalid_model_before_creating_resources() -> None:
+    run = FakeRun()
+
+    with pytest.raises(network.NetworkError, match="invalid gateway configuration"):
+        network.provision(
+            DOCKER,
+            plan(),
+            image="skillkit-gateway:0.1.0",
+            upstream_ip=UPSTREAM_IP,
+            upstream_port=UPSTREAM_PORT,
+            model="../not-a-model",
+            runner=run,
+            sudo=[],
+        )
+
+    assert run.calls == []
 
 
 def test_cleanup_only_removes_owned_resources() -> None:

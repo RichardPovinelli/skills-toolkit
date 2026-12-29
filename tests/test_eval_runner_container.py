@@ -251,22 +251,24 @@ def test_timeout_kills_and_removes_container(tmp_path: Path) -> None:
     assert fake.subcommands() == ["image", "network", "create", "start", "kill", "rm"]
 
 
-def test_cleanup_failure_preserves_result(tmp_path: Path) -> None:
+def test_cleanup_failure_blocks_result_and_artifact_collection(tmp_path: Path, monkeypatch) -> None:
     log = tmp_path / "container.log"
     fake = FakeDocker(full_handlers({("rm",): completed(1, stderr="removal in progress")}))
+    collected: list[bool] = []
+    monkeypatch.setattr(container, "_finish_evidence", lambda *args, **kwargs: collected.append(True))
 
-    result = container.run_turn(
-        make_client(fake),
-        make_config(tmp_path),
-        prompt="p",
-        events_path=tmp_path / "events.jsonl",
-        stderr_path=tmp_path / "stderr.log",
-        timeout_s=10,
-        log_path=log,
-    )
+    with pytest.raises(ContainerError, match="remove"):
+        container.run_turn(
+            make_client(fake),
+            make_config(tmp_path),
+            prompt="p",
+            events_path=tmp_path / "events.jsonl",
+            stderr_path=tmp_path / "stderr.log",
+            timeout_s=10,
+            log_path=log,
+        )
 
-    assert result.exit_code == 0
-    assert result.timed_out is False
+    assert collected == []
     events = [json.loads(line)["event"] for line in log.read_text(encoding="utf-8").splitlines()]
     assert events[-1] == "remove-failed"
 

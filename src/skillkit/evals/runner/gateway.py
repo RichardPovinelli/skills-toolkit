@@ -27,6 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HEALTH_PATH = "/health"
 MODELS_PATH = "/v1/models"
 CHAT_PATH = "/v1/chat/completions"
+DEFAULT_MAX_TOKENS = 8192
 
 # Top-level chat fields the gateway will forward. Anything else is rejected, so a
 # backend feature the gateway does not understand can never be requested.
@@ -35,6 +36,7 @@ ALLOWED_FIELDS = frozenset(
         "model",
         "messages",
         "stream",
+        "stream_options",
         "max_tokens",
         "max_completion_tokens",
         "temperature",
@@ -85,7 +87,7 @@ class GatewayConfig:
     allowed_models: tuple[str, ...]
     upstream_url: str
     max_body_bytes: int = 16 * 1024**2
-    max_tokens_cap: int = 8192
+    max_tokens_cap: int = DEFAULT_MAX_TOKENS
     upstream_timeout_s: float = 600.0
     max_concurrent: int = 4
 
@@ -135,6 +137,44 @@ def _reject_fetching(value: object, field_name: str = "") -> None:
             _reject_fetching(item, field_name)
 
 
+def _validate_tool_schema(value: object) -> None:
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key in {"properties", "patternProperties", "$defs", "definitions"} and isinstance(item, dict):
+                for schema in item.values():
+                    _validate_tool_schema(schema)
+            elif key in FETCHING_FIELDS or key in {"$id", "$schema"}:
+                raise GatewayRequestError(HTTPStatus.BAD_REQUEST, f"field {key!r} is not supported in tool schemas")
+            elif key in {"$ref", "$dynamicRef", "$recursiveRef"}:
+                if not isinstance(item, str) or not (item == "#" or item.startswith("#/")):
+                    raise GatewayRequestError(HTTPStatus.BAD_REQUEST, "external schema references are not supported")
+            else:
+                _validate_tool_schema(item)
+    elif isinstance(value, list):
+        for item in value:
+            _validate_tool_schema(item)
+
+
+def _validate_tools(tools: object) -> None:
+    if not isinstance(tools, list):
+        raise GatewayRequestError(HTTPStatus.BAD_REQUEST, "tools must be a list")
+    for tool in tools:
+        if not isinstance(tool, dict) or set(tool) != {"type", "function"} or tool["type"] != "function":
+            raise GatewayRequestError(HTTPStatus.BAD_REQUEST, "only function tools are supported")
+        function = tool["function"]
+        if (
+            not isinstance(function, dict)
+            or set(function) - {"name", "description", "parameters", "strict"}
+            or not isinstance(function.get("name"), str)
+            or ("description" in function and not isinstance(function["description"], str))
+            or ("strict" in function and not isinstance(function["strict"], bool))
+            or ("parameters" in function and not isinstance(function["parameters"], dict))
+        ):
+            raise GatewayRequestError(HTTPStatus.BAD_REQUEST, "invalid function tool")
+        if "parameters" in function:
+            _validate_tool_schema(function["parameters"])
+
+
 def _validate_content(content: object) -> None:
     if content is None or isinstance(content, str):
         return
@@ -171,7 +211,9 @@ def validate_chat(payload: object, cfg: GatewayConfig) -> dict[str, object]:
     unknown = sorted(set(payload) - ALLOWED_FIELDS)
     if unknown:
         raise GatewayRequestError(HTTPStatus.BAD_REQUEST, f"unsupported field {unknown[0]!r}")
-    _reject_fetching(payload)
+    _reject_fetching({key: value for key, value in payload.items() if key != "tools"})
+    if "tools" in payload:
+        _validate_tools(payload["tools"])
     model = payload.get("model")
     if not isinstance(model, str):
         raise GatewayRequestError(HTTPStatus.BAD_REQUEST, "model is required and must be a string")
@@ -181,6 +223,15 @@ def validate_chat(payload: object, cfg: GatewayConfig) -> dict[str, object]:
     stream = payload.get("stream", False)
     if not isinstance(stream, bool):
         raise GatewayRequestError(HTTPStatus.BAD_REQUEST, "stream must be a boolean")
+    if "stream_options" in payload:
+        options = payload["stream_options"]
+        if (
+            not stream
+            or not isinstance(options, dict)
+            or set(options) - {"include_usage"}
+            or ("include_usage" in options and not isinstance(options["include_usage"], bool))
+        ):
+            raise GatewayRequestError(HTTPStatus.BAD_REQUEST, "unsupported stream options")
     for key in ("max_tokens", "max_completion_tokens"):
         if key in payload:
             value = payload[key]
@@ -199,6 +250,11 @@ def validate_chat(payload: object, cfg: GatewayConfig) -> dict[str, object]:
     return forwarded
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def urllib_post_chat(cfg: GatewayConfig, body: dict[str, object], *, stream: bool) -> UpstreamResponse:
     """POST the validated body to the one fixed upstream and stream the reply."""
     request = urllib.request.Request(
@@ -207,7 +263,7 @@ def urllib_post_chat(cfg: GatewayConfig, body: dict[str, object], *, stream: boo
         headers={"Content-Type": "application/json", "Accept": "text/event-stream" if stream else "application/json"},
         method="POST",
     )
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPRedirectHandler())
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
     try:
         response = opener.open(request, timeout=cfg.upstream_timeout_s)
     except urllib.error.HTTPError as err:
@@ -393,3 +449,29 @@ def serve(config: GatewayConfig, *, host: str = "0.0.0.0", port: int = 8080) -> 
         pass
     finally:
         server.server_close()
+
+
+def main(argv: list[str] | None = None) -> None:
+    """Run the gateway with a literal upstream and an explicit model allowlist."""
+    import argparse
+    import ipaddress
+
+    parser = argparse.ArgumentParser(prog="skillkit-gateway")
+    parser.add_argument("--upstream-ip", required=True, type=ipaddress.IPv4Address)
+    parser.add_argument("--upstream-port", required=True, type=int)
+    parser.add_argument("--model", required=True)
+    args = parser.parse_args(argv)
+    if not 0 < args.upstream_port < 65536:
+        parser.error("upstream port must be between 1 and 65535")
+    try:
+        config = GatewayConfig(
+            allowed_models=(args.model,),
+            upstream_url=f"http://{args.upstream_ip}:{args.upstream_port}/v1",
+        ).validated()
+    except GatewayConfigError as err:
+        parser.error(str(err))
+    serve(config)
+
+
+if __name__ == "__main__":
+    main()

@@ -14,14 +14,18 @@ from __future__ import annotations
 import ipaddress
 import subprocess
 import time
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from skillkit.evals.runner.gateway import GatewayConfig, GatewayConfigError
 from skillkit.evals.runner.isolation import BUILTIN_NETWORKS
+from skillkit.evals.runner.types import LOCAL_MODEL
 
 OWNER_LABEL = "skillkit.owner=skillkit"
 GATEWAY_IMAGE_USER = "65534:65534"
+DEFAULT_GATEWAY_MODEL = LOCAL_MODEL.partition("/")[2]
 
 
 class NetworkError(RuntimeError):
@@ -132,6 +136,9 @@ def start_gateway(
     plan: NetworkPlan,
     *,
     image: str,
+    upstream_ip: str,
+    upstream_port: int,
+    model: str,
     container_id_file: Path | None,
     privileged: bool = False,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
@@ -164,6 +171,12 @@ def start_gateway(
         "--label",
         plan.label(),
         image,
+        "--upstream-ip",
+        upstream_ip,
+        "--upstream-port",
+        str(upstream_port),
+        "--model",
+        model,
     ]
     result = _call(argv, runner)
     if result.returncode != 0:
@@ -259,12 +272,43 @@ def verify_egress_policy(
     v6 = _call(_ip6tables(namespace_pid, sudo, "-S"), runner)
     if v4.returncode != 0 or v6.returncode != 0:
         raise NetworkError("could not verify the egress policy")
-    rules4 = v4.stdout or ""
-    if "-P OUTPUT DROP" not in rules4:
-        raise NetworkError("the egress policy is not default-deny")
-    if f"--dport {upstream_port}" not in rules4:
-        raise NetworkError("the egress policy does not allow the configured upstream")
-    if "-P OUTPUT DROP" not in (v6.stdout or ""):
+
+    def output_lines(output: str) -> list[list[str]]:
+        return [line.split() for line in output.splitlines() if line.startswith(("-P OUTPUT ", "-A OUTPUT "))]
+
+    rules4 = output_lines(v4.stdout or "")
+    rules6 = output_lines(v6.stdout or "")
+    expected4 = [
+        ["-P", "OUTPUT", "DROP"],
+        ["-A", "OUTPUT", "-m", "conntrack", "--ctstate", "ESTABLISHED", "-j", "ACCEPT"],
+        [
+            "-A",
+            "OUTPUT",
+            "-d",
+            f"{upstream_ip}/32",
+            "-p",
+            "tcp",
+            "--dport",
+            str(upstream_port),
+            "-m",
+            "conntrack",
+            "--ctstate",
+            "NEW",
+            "-j",
+            "ACCEPT",
+        ],
+    ]
+    for rule in rules4:
+        if "-m" in rule:
+            for index in range(len(rule) - 1):
+                if rule[index : index + 2] == ["-m", "tcp"]:
+                    del rule[index : index + 2]
+                    break
+    if len(rules4) != len(expected4) or any(
+        Counter(actual) != Counter(expected) for actual, expected in zip(rules4, expected4, strict=True)
+    ):
+        raise NetworkError("the IPv4 egress policy does not match the configured upstream")
+    if rules6 != [["-P", "OUTPUT", "DROP"]]:
         raise NetworkError("the IPv6 egress policy is not default-deny")
 
 
@@ -372,6 +416,7 @@ def provision(
     image: str,
     upstream_ip: str,
     upstream_port: int,
+    model: str = DEFAULT_GATEWAY_MODEL,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
     sudo: Sequence[str] = ("sudo", "-n"),
     probe: Callable[[], bool] | None = None,
@@ -380,6 +425,10 @@ def provision(
 ) -> Provisioned:
     """Provision, gate, and verify; roll back everything this call created on failure."""
     upstream_ip, upstream_port = validate_upstream(upstream_ip, upstream_port)
+    try:
+        GatewayConfig(allowed_models=(model,), upstream_url=f"http://{upstream_ip}:{upstream_port}/v1").validated()
+    except GatewayConfigError as err:
+        raise NetworkError(f"invalid gateway configuration: {err}") from err
     created: list[str] = []
     gateway_container = ""
 
@@ -397,6 +446,9 @@ def provision(
             docker,
             plan,
             image=image,
+            upstream_ip=upstream_ip,
+            upstream_port=upstream_port,
+            model=model,
             container_id_file=None,
             runner=runner,
             sudo=sudo,
@@ -457,6 +509,7 @@ def main(argv: Sequence[str] | None = None, *, runner=subprocess.run, sudo: Sequ
     up.add_argument("--image", required=True, help="gateway image reference")
     up.add_argument("--upstream-ip", dest="upstream_ip", required=True)
     up.add_argument("--upstream-port", dest="upstream_port", type=int, required=True)
+    up.add_argument("--model", default=DEFAULT_GATEWAY_MODEL, help="provider-free allowed local model ID")
     up.add_argument("--docker", type=Path, default=Path("/usr/bin/docker"))
     up.add_argument("--gateway-timeout", dest="gateway_timeout", type=float, default=30.0)
     down = subcommands.add_parser("down", help="remove an isolated network")
@@ -478,6 +531,7 @@ def main(argv: Sequence[str] | None = None, *, runner=subprocess.run, sudo: Sequ
                 image=args.image,
                 upstream_ip=args.upstream_ip,
                 upstream_port=args.upstream_port,
+                model=args.model,
                 runner=runner,
                 sudo=sudo,
                 gateway_timeout_s=args.gateway_timeout,

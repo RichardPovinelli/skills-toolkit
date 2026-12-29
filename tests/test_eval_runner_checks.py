@@ -1,5 +1,7 @@
 """Tests for skillkit.evals.runner.checks pre-launch verification rules."""
 
+from dataclasses import replace
+
 from skillkit.evals.runner import checks
 from skillkit.evals.runner.transcript import RunFacts
 from skillkit.evals.runner.types import Check
@@ -139,6 +141,23 @@ def test_no_forbidden_reads_ignores_run_dir_and_allowed_paths():
 def test_no_forbidden_reads_flags_paths_escaping_allowed_roots():
     ctx = make_ctx(paths_touched=["/home/vscode/.claude/skills/alpha/SKILL.md", "/repo/evals/fixtures/pipeline.sh"])
     assert len(run_check("no_forbidden_reads", ctx)) == 2
+
+
+def test_no_forbidden_reads_recognizes_only_contained_container_paths():
+    inside = "/workspace/.opencode/skills/alpha/references/example.md"
+    isolated = replace(make_ctx(paths_touched=[inside]), isolated=True)
+    assert run_check("no_forbidden_reads", isolated) == []
+    assert (
+        run_check(
+            "no_forbidden_reads", replace(make_ctx(paths_touched=[".opencode/skills/alpha/SKILL.md"]), isolated=True)
+        )
+        == []
+    )
+    assert len(run_check("no_forbidden_reads", make_ctx(paths_touched=[inside]))) == 1
+
+    for path in ("/workspace/../etc/passwd", "/workspace-other/file", "/etc/passwd", "../etc/passwd"):
+        outside = replace(make_ctx(paths_touched=[path]), isolated=True)
+        assert len(run_check("no_forbidden_reads", outside)) == 1
 
 
 def test_no_forbidden_reads_outside_sandbox_wording_is_accurate():

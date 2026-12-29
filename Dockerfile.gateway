@@ -1,0 +1,4 @@
+ARG EVAL_IMAGE=skillkit-eval:0.1.0
+FROM ${EVAL_IMAGE}
+COPY --chown=65534:65534 src/skillkit/evals/runner/gateway.py /opt/skillkit-gateway.py
+ENTRYPOINT ["python", "/opt/skillkit-gateway.py"]

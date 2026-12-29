@@ -82,11 +82,20 @@ def test_prepare_mounts_creates_and_returns_mounts(tmp_path: Path) -> None:
     for mount in mounts:
         assert mount.source.is_dir()
     assert mounts[0].source == run_root / "workspace"
-    assert (run_root / "workspace" / "skills").is_dir()
     assert (run_root / "tmp").is_dir()
 
     with pytest.raises(SandboxError, match="run root"):
         sandbox.prepare_mounts(tmp_path / "missing", chown=chown)
+
+
+def test_prepare_mounts_does_not_add_unrequested_workspace_content(tmp_path: Path) -> None:
+    run_root = tmp_path / "agent"
+    skills = run_root / "workspace" / ".opencode" / "skills"
+    skills.mkdir(parents=True)
+
+    sandbox.prepare_mounts(run_root, chown=FakeChown())
+
+    assert sorted(path.name for path in (run_root / "workspace").iterdir()) == [".opencode"]
 
 
 CONFIG = '{"provider":{"llama-router":{"models":{"m":{}}}}}\n'

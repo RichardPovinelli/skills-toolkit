@@ -10,6 +10,7 @@ import http.client
 import json
 import threading
 from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Self
 
 import pytest
@@ -195,6 +196,29 @@ def test_allowed_request_reaches_fixed_upstream_with_clean_body() -> None:
         assert "Authorization" not in json.dumps(forwarded)
 
 
+def test_tool_schemas_can_describe_urls_without_allowing_resource_fetches() -> None:
+    def tool(parameters: dict) -> list:
+        return [{"type": "function", "function": {"name": "lookup", "parameters": parameters}}]
+
+    with Server(config()) as server:
+        schema = {"type": "object", "properties": {"url": {"type": "string"}}}
+        status, _, _ = server.request("POST", "/v1/chat/completions", chat(tools=tool(schema)))
+        assert status == 200
+        assert server.calls[0]["body"]["tools"] == tool(schema)
+
+        for unsafe in (
+            {"url": "http://example.test/"},
+            {"$ref": "http://example.test/schema"},
+            {"$id": "http://example.test/schema"},
+            {"properties": {"url": {"url": "http://example.test/"}}},
+        ):
+            status, _, _ = server.request("POST", "/v1/chat/completions", chat(tools=tool(unsafe)))
+            assert status == 400
+        status, _, _ = server.request("POST", "/v1/chat/completions", chat(tools=[{"type": "web_search"}]))
+        assert status == 400
+        assert len(server.calls) == 1
+
+
 def test_streaming_passes_through_chunked() -> None:
     with Server(config()) as server:
         status, headers, response = server.request(
@@ -206,6 +230,24 @@ def test_streaming_passes_through_chunked() -> None:
         assert headers.get("Transfer-Encoding", "").lower() == "chunked"
         assert response == b"data: ok\n\ndata: [DONE]\n\n"
         assert server.calls[0]["stream"] is True
+
+
+def test_stream_usage_option_is_forwarded_without_allowing_unknown_options() -> None:
+    with Server(config()) as server:
+        status, _, _ = server.request(
+            "POST", "/v1/chat/completions", chat(stream=True, stream_options={"include_usage": True})
+        )
+        assert status == 200
+        assert server.calls[0]["body"]["stream_options"] == {"include_usage": True}
+
+        for options in ({"include_usage": "yes"}, {"unknown": True}, None, []):
+            status, _, _ = server.request("POST", "/v1/chat/completions", chat(stream=True, stream_options=options))
+            assert status == 400
+        status, _, _ = server.request(
+            "POST", "/v1/chat/completions", chat(stream=False, stream_options={"include_usage": True})
+        )
+        assert status == 400
+        assert len(server.calls) == 1
 
 
 def test_upstream_failure_is_sanitized() -> None:
@@ -266,9 +308,61 @@ def test_upstream_url_must_be_fixed_http_without_redirects() -> None:
             config(upstream_url=bad).validated()
 
 
+def test_upstream_redirect_is_rejected_without_following_it() -> None:
+    redirected: list[bool] = []
+
+    class Upstream(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/unexpected")
+            self.end_headers()
+
+        def do_GET(self) -> None:
+            redirected.append(True)
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        cfg = config(upstream_url=f"http://127.0.0.1:{server.server_port}/v1")
+        with pytest.raises(gateway.GatewayRequestError):
+            gateway.urllib_post_chat(cfg, {"model": LOCAL_NAME}, stream=False)
+        assert redirected == []
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
 def test_reference_config_validates() -> None:
     config().validated()
     with pytest.raises(gateway.GatewayConfigError):
         config(allowed_models=()).validated()
     with pytest.raises(gateway.GatewayConfigError):
         config(max_body_bytes=0).validated()
+
+
+def test_gateway_entrypoint_uses_configured_upstream_and_model(monkeypatch) -> None:
+    started: list[GatewayConfig] = []
+    monkeypatch.setattr(gateway, "serve", started.append)
+
+    gateway.main(["--upstream-ip", "192.168.65.254", "--upstream-port", "1235", "--model", LOCAL_NAME])
+
+    assert len(started) == 1
+    assert started[0].upstream_url == "http://192.168.65.254:1235/v1"
+    assert started[0].allowed_models == (LOCAL_NAME,)
+
+
+def test_gateway_entrypoint_rejects_nonliteral_upstream(monkeypatch) -> None:
+    started: list[GatewayConfig] = []
+    monkeypatch.setattr(gateway, "serve", started.append)
+
+    with pytest.raises(SystemExit):
+        gateway.main(["--upstream-ip", "example.com", "--upstream-port", "1235", "--model", LOCAL_NAME])
+
+    assert started == []

@@ -1,14 +1,18 @@
 """Tests for skillkit.evals.runner.orchestrator end-of-run sequencing."""
 
 import json
+import socket
+import threading
+import urllib.request
 from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
 from model_constants import FALLBACK_MODEL_REF, LOCAL_MODEL_REF, OPENCODE_GO_MODEL_REF
 
-from skillkit.evals.runner import orchestrator, workspace
+from skillkit.evals.runner import container, orchestrator, workspace
 from skillkit.evals.runner.driver import DriverResult
 
 
@@ -89,6 +93,128 @@ def test_run_case_does_not_inherit_ambient_credentials(tmp_path, monkeypatch):
     assert "GITHUB_TOKEN" not in seen
     assert seen["HOME"] == str(tmp_path / "agent" / "R-ENV" / "home")
     assert seen["PWD"] == str(tmp_path / "agent" / "R-ENV" / "workspace")
+
+
+def test_isolated_run_reaches_the_inference_gateway(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    write_case(repo)
+
+    class Gateway(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"synthetic gateway")
+
+        def log_message(self, format, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Gateway)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    resolve = socket.getaddrinfo
+
+    def resolve_gateway(host, port, *args, **kwargs):
+        if host != "inference":
+            raise socket.gaierror("isolated network has no route to this host")
+        return resolve("127.0.0.1", server.server_address[1], *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve_gateway)
+
+    def execute(**kwargs):
+        config_path = Path(kwargs["env"]["HOME"]) / ".config" / "opencode" / "opencode.jsonc"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        url = config["provider"]["llama-router"]["options"]["baseURL"]
+        model = kwargs["model"].partition("/")[2]
+        assert config["provider"]["llama-router"]["models"][model]["limit"]["output"] == 8192
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(url + "/models", timeout=2) as response:
+            assert response.read() == b"synthetic gateway"
+        return make_executor([skill_line()])(**kwargs)
+
+    try:
+        result = orchestrator.run_case(
+            "B98",
+            repo,
+            tmp_path / "runs",
+            run_id="R-ISOLATED-GATEWAY",
+            execute=execute,
+            agent_root=tmp_path / "agent",
+            isolated=True,
+        )
+        assert result.outcome == "PASS"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_isolated_cleanup_failure_does_not_inspect_agent_workspace(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    write_case(repo)
+    collected = []
+    monkeypatch.setattr(orchestrator, "_collect_evidence", lambda *args: collected.append(True))
+
+    def execute(**kwargs):
+        raise container.ContainerCleanupError("could not remove test container")
+
+    with pytest.raises(container.ContainerCleanupError):
+        orchestrator.run_case(
+            "B98",
+            repo,
+            tmp_path / "runs",
+            run_id="R-REMOVE-FAIL",
+            execute=execute,
+            agent_root=tmp_path / "agent",
+            isolated=True,
+        )
+
+    assert collected == []
+
+
+def test_isolated_prechecks_and_report_agree_on_container_read(tmp_path):
+    repo = make_repo(tmp_path)
+    write_case(repo, check_names=("owner_read_any_of", "no_forbidden_reads"))
+    read = json.dumps(
+        {
+            "type": "tool_use",
+            "part": {"tool": "read", "state": {"input": {"path": "/workspace/.opencode/skills/alpha/SKILL.md"}}},
+        }
+    )
+
+    result = orchestrator.run_case(
+        "B98",
+        repo,
+        tmp_path / "runs",
+        run_id="R-CONTAINER-READ",
+        execute=make_executor([skill_line(), read]),
+        agent_root=tmp_path / "agent",
+        isolated=True,
+    )
+
+    prechecks = json.loads((result.run_dir / "prechecks.json").read_text())
+    verdict = json.loads((result.run_dir / "verdict.json").read_text())
+    assert result.outcome == "PASS"
+    assert prechecks["no_forbidden_reads"]["passed"]
+    assert verdict["dimensions"]["functional"] == "PASS"
+
+
+def test_failed_agent_exit_is_a_functional_verdict_failure(tmp_path):
+    repo = make_repo(tmp_path)
+    write_case(repo)
+
+    result = orchestrator.run_case(
+        "B98",
+        repo,
+        tmp_path / "runs",
+        run_id="R-EXIT-FAIL",
+        execute=make_executor([skill_line()], DriverResult(1, False)),
+        agent_root=tmp_path / "agent",
+        isolated=True,
+    )
+
+    verdict = json.loads((result.run_dir / "verdict.json").read_text())
+    assert result.outcome == "FAIL"
+    assert verdict["dimensions"]["functional"] == "FAIL"
 
 
 def test_run_case_passes_and_writes_all_artifacts(tmp_path):
@@ -592,6 +718,38 @@ def test_verdict_records_isolated_controls_and_indeterminate_audit(tmp_path):
     assert payload["provenance"]["image"].startswith("skillkit-eval@sha256:")
     assert payload["dimensions"]["audit"] == "INDETERMINATE"
     assert payload["overall"] == "INDETERMINATE"
+
+
+def test_available_observer_without_collection_does_not_establish_audit_coverage(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    write_case(repo)
+    monkeypatch.setattr(
+        orchestrator.audit,
+        "probe_observer",
+        lambda **kwargs: orchestrator.audit.Observer(True, "available", 1),
+    )
+    delegate = make_executor([skill_line()])
+
+    def execute(**kwargs):
+        run_dir = Path(kwargs["events_path"]).parent
+        (run_dir / "container.log").write_text('{"event": "start"}\n', encoding="utf-8")
+        (run_dir / "gateway.log").write_text("", encoding="utf-8")
+        return delegate(**kwargs)
+
+    result = orchestrator.run_case(
+        "B98",
+        repo,
+        tmp_path / "runs",
+        run_id="R-OBSERVER",
+        execute=execute,
+        agent_root=tmp_path / "agent",
+        isolated=True,
+    )
+
+    payload = json.loads((result.run_dir / "verdict.json").read_text(encoding="utf-8"))
+    assert payload["audit"]["observer"]["available"] is True
+    assert payload["audit"]["coverage"] == "PARTIAL"
+    assert payload["dimensions"]["audit"] == "INDETERMINATE"
 
 
 def test_run_case_passes_opencode_api_key_only_for_opencode_go(tmp_path, monkeypatch):

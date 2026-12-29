@@ -34,6 +34,10 @@ class ContainerError(RuntimeError):
     """Raised when the container infrastructure cannot be trusted or driven."""
 
 
+class ContainerCleanupError(ContainerError):
+    """Raised when an evaluator container could not be removed."""
+
+
 def default_runtime(executable: Path = Path("/usr/bin/docker")) -> DockerRuntime:
     """The default trusted Docker client runtime."""
     return DockerRuntime(executable=executable)
@@ -159,7 +163,8 @@ def run_turn(
     finally:
         if not timed_out:
             inspect_exit_code(client, container_id, log_path=log_path)
-        remove_container(client, container_id, log_path=log_path)
+        if not remove_container(client, container_id, log_path=log_path):
+            raise ContainerCleanupError(f"could not remove evaluator container {container_id}")
         _finish_evidence(config, collect_into, log_path=log_path)
     if timed_out:
         return DriverResult(exit_code=None, timed_out=True)

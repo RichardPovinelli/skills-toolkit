@@ -185,7 +185,6 @@ def prepare_mounts(
     home = _mkdir_inside(run_root, "home")
     tmp = _mkdir_inside(run_root, "tmp")
     _mkdir_inside(workspace, ".opencode/skills")
-    _mkdir_inside(workspace, "skills")
     config = _mkdir_inside(home, ".config/opencode")
     if config_content is not None:
         write_trusted_config(config, config_content)

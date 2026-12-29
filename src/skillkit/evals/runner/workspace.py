@@ -12,6 +12,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from skillkit.evals.runner.gateway import DEFAULT_MAX_TOKENS
 from skillkit.evals.runner.layout import CollectionLayout
 from skillkit.evals.runner.types import ROUTER_BASE_URL, CaseSpec
 
@@ -266,14 +267,15 @@ def _empty_home_dirs(home_dir: Path) -> None:
         (home_dir / rel).mkdir(parents=True, exist_ok=True)
 
 
-def write_home_config(paths: RunPaths, model: str) -> None:
+def write_home_config(paths: RunPaths, model: str, *, isolated: bool = False) -> None:
     home_config_dir = paths.home_dir / ".config" / "opencode"
     home_config_dir.mkdir(parents=True, exist_ok=True)
     provider, _, model_name = model.partition("/")
     if not model_name:
         provider, model_name = "llama-router", model
     if provider == "llama-router":
-        base_url = ROUTER_BASE_URL
+        base_url = "http://inference:8080/v1" if isolated else ROUTER_BASE_URL
+        model_options = f'{{"limit": {{"output": {DEFAULT_MAX_TOKENS}}}}}' if isolated else "{}"
         config = "\n".join(
             [
                 "{",
@@ -284,7 +286,7 @@ def write_home_config(paths: RunPaths, model: str) -> None:
                 '      "options": {',
                 f'        "baseURL": "{base_url}"',
                 "      },",
-                f'      "models": {{ "{model_name}": {{}} }}',
+                f'      "models": {{ "{model_name}": {model_options} }}',
                 "    }",
                 "  }",
                 "}",

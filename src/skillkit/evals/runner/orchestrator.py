@@ -19,6 +19,7 @@ from skillkit.evals.runner import (
     audit,
     batch,
     checks,
+    container,
     driver,
     metadata,
     model_selection,
@@ -109,7 +110,7 @@ def run_case(
 
     try:
         allowed = workspace.provision(paths)
-        workspace.write_home_config(paths, case.model)
+        workspace.write_home_config(paths, case.model, isolated=isolated)
         workspace.leak_guard(paths, allowed)
     except workspace.WorkspaceError as err:
         _write_guard_marker(paths, err)
@@ -122,6 +123,8 @@ def run_case(
     results: list[driver.DriverResult] = []
     turns: list[dict] = []
     crash: Exception | None = None
+    facts: transcript.RunFacts | None = None
+    diff: tuple[str, ...] = ()
     pending = list(case.canned_replies)
     session_id: str | None = None
     turn_snap = pre_snapshot
@@ -178,27 +181,31 @@ def run_case(
     except Exception as err:  # noqa: BLE001 -- persist evidence for any run failure before re-raising
         crash = err
     finally:
-        facts, diff = _collect_evidence(paths, pre_snapshot)
-        turn_info = {
-            "turn_count": len(turns),
-            "replies_used": len(turns) - 1 if turns else 0,
-            "replies_unused": len(pending),
-        }
-        _write_artifacts(
-            paths,
-            case,
-            facts,
-            diff,
-            host=host,
-            requested_model=requested_model,
-            model_reason=selection_reason,
-            turns=turns,
-            turn_info=turn_info,
-            isolated=isolated,
-            image_reference=image_reference,
-        )
+        if not isinstance(crash, container.ContainerCleanupError):
+            facts, diff = _collect_evidence(paths, pre_snapshot)
+            turn_info = {
+                "turn_count": len(turns),
+                "replies_used": len(turns) - 1 if turns else 0,
+                "replies_unused": len(pending),
+            }
+            _write_artifacts(
+                paths,
+                case,
+                facts,
+                diff,
+                host=host,
+                requested_model=requested_model,
+                model_reason=selection_reason,
+                turns=turns,
+                turn_info=turn_info,
+                isolated=isolated,
+                image_reference=image_reference,
+                execution_failed=crash is not None
+                or any(result.timed_out or result.exit_code not in (0, None) for result in results),
+            )
     if crash is not None:
         raise crash
+    assert facts is not None
     assert results
 
     ctx = checks.CheckContext(
@@ -209,6 +216,7 @@ def run_case(
         workspace_dir=str(paths.workspace_dir),
         skills_dir=str(paths.collection.skills_dir.resolve()),
         sandbox_dir=str(paths.sandbox_dir),
+        isolated=isolated,
         protected_dir_names=paths.collection.protected_dir_names,
     )
     failures = _failure_list(case, results, ctx)
@@ -288,6 +296,7 @@ def _write_artifacts(
     turn_info: dict | None = None,
     isolated: bool = False,
     image_reference: str = "",
+    execution_failed: bool = False,
 ) -> None:
     ctx = checks.CheckContext(
         facts=facts,
@@ -297,6 +306,7 @@ def _write_artifacts(
         workspace_dir=str(paths.workspace_dir),
         skills_dir=str(paths.collection.skills_dir.resolve()),
         sandbox_dir=str(paths.sandbox_dir),
+        isolated=isolated,
         protected_dir_names=paths.collection.protected_dir_names,
     )
     prechecks = checks.evaluate(case.checks, ctx)
@@ -310,6 +320,7 @@ def _write_artifacts(
         prechecks,
         isolated=isolated,
         image_reference=image_reference,
+        execution_failed=execution_failed,
     )
     if turns is not None:
         _write_json(paths.run_dir / "turns.json", turns)
@@ -359,10 +370,11 @@ def _write_verdict(
     *,
     isolated: bool,
     image_reference: str,
+    execution_failed: bool,
 ) -> None:
     """Write the additive multi-dimension verdict; never claim an unreviewed pass."""
     functional = verdict.Status.PASS
-    if any(not entry.get("passed", False) for entry in prechecks.values()):
+    if execution_failed or any(not entry.get("passed", False) for entry in prechecks.values()):
         functional = verdict.Status.FAIL
     summary = _audit_summary(paths)
     controls = (
@@ -420,7 +432,7 @@ def _audit_summary(paths: workspace.RunPaths) -> audit.Summary:
         audit_tools_present=audit.audit_tools_present,
     )
     if observer.available:
-        channels[audit.Channel.SECCOMP] = True
+        problems.append("syscall observer is available but event collection is not configured")
     return audit.summarize(
         events,
         coverage_value=audit.coverage(channels),
