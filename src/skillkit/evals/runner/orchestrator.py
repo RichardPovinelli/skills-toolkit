@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import time
 from copy import replace
 from dataclasses import dataclass
@@ -89,6 +90,7 @@ def run_case(
     elif case.model != DEFAULT_MODEL:
         selection_reason = "explicit"
     host = model_selection.host_for_model(case.model)
+    audit_key = secrets.token_hex(32) if isolated else ""
     started = time.monotonic()
     runs_dir = Path(runs_dir) if runs_dir else collection.runs_dir
     if run_id is None:
@@ -156,6 +158,7 @@ def run_case(
                 timeout_s=case.timeout_s,
                 session_id=session_id,
                 append_events=True,
+                **({"audit_key": audit_key} if isolated else {}),
             )
             results.append(result)
             facts = _parse_events(events_path)
@@ -200,6 +203,7 @@ def run_case(
                 turn_info=turn_info,
                 isolated=isolated,
                 image_reference=image_reference,
+                audit_key=audit_key,
                 execution_failed=crash is not None
                 or any(result.timed_out or result.exit_code not in (0, None) for result in results),
             )
@@ -296,6 +300,7 @@ def _write_artifacts(
     turn_info: dict | None = None,
     isolated: bool = False,
     image_reference: str = "",
+    audit_key: str = "",
     execution_failed: bool = False,
 ) -> None:
     ctx = checks.CheckContext(
@@ -320,6 +325,7 @@ def _write_artifacts(
         prechecks,
         isolated=isolated,
         image_reference=image_reference,
+        audit_key=audit_key,
         execution_failed=execution_failed,
     )
     if turns is not None:
@@ -370,13 +376,14 @@ def _write_verdict(
     *,
     isolated: bool,
     image_reference: str,
+    audit_key: str,
     execution_failed: bool,
 ) -> None:
     """Write the additive multi-dimension verdict; never claim an unreviewed pass."""
     functional = verdict.Status.PASS
     if execution_failed or any(not entry.get("passed", False) for entry in prechecks.values()):
         functional = verdict.Status.FAIL
-    summary = _audit_summary(paths)
+    summary = _audit_summary(paths, audit_key)
     controls = (
         (
             "cap-drop=ALL",
@@ -406,16 +413,17 @@ def _write_verdict(
     _write_json(paths.run_dir / "verdict.json", payload)
 
 
-def _audit_summary(paths: workspace.RunPaths) -> audit.Summary:
+def _audit_summary(paths: workspace.RunPaths, audit_key: str = "") -> audit.Summary:
     """Summarize only controller-side channels; missing coverage stays indeterminate."""
     events: list[audit.AuditEvent] = []
     problems: list[str] = []
     lifecycle_log = paths.run_dir / "container.log"
     gateway_log = paths.run_dir / "gateway.log"
+    syscall_log = paths.run_dir / "stderr.log"
     channels = {
         audit.Channel.LIFECYCLE: lifecycle_log.exists(),
         audit.Channel.GATEWAY: gateway_log.exists(),
-        audit.Channel.SECCOMP: False,
+        audit.Channel.SYSCALL: False,
     }
     if lifecycle_log.exists():
         found, found_problems = audit.events_from_lifecycle(lifecycle_log)
@@ -425,13 +433,22 @@ def _audit_summary(paths: workspace.RunPaths) -> audit.Summary:
         found, found_problems = audit.events_from_gateway(gateway_log)
         events.extend(found)
         problems.extend(found_problems)
-    observer = audit.probe_observer(
-        read_capabilities=audit.effective_capabilities,
-        kernel_actions=audit.kernel_seccomp_actions,
-        kmsg_readable=audit.kmsg_readable,
-        audit_tools_present=audit.audit_tools_present,
-    )
-    if observer.available:
+    collected = False
+    if audit_key:
+        found, found_problems, collected = audit.events_from_syscall_log(syscall_log, audit_key)
+        events.extend(found)
+        problems.extend(found_problems)
+        channels[audit.Channel.SYSCALL] = collected
+    if audit_key and collected:
+        observer = audit.Observer(True, "container-local signed syscall wrapper", 0)
+    else:
+        observer = audit.probe_observer(
+            read_capabilities=audit.effective_capabilities,
+            kernel_actions=audit.kernel_seccomp_actions,
+            kmsg_readable=audit.kmsg_readable,
+            audit_tools_present=audit.audit_tools_present,
+        )
+    if not audit_key and observer.available:
         problems.append("syscall observer is available but event collection is not configured")
     return audit.summarize(
         events,

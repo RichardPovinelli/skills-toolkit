@@ -22,6 +22,10 @@ TRUSTED_DOCKER_DIRS = frozenset({"/usr/bin", "/usr/local/bin", "/bin"})
 BUILTIN_NETWORKS = frozenset({"bridge", "host", "none", "default"})
 
 _RESOURCE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$")
+_AUDIT_KEY_RE = re.compile(r"^[0-9a-f]{64}$")
+
+AUDIT_KEY_ENV = "SKILLKIT_AUDIT_KEY"
+AUDIT_WRAPPER_PATH = "/home/evaluator/.config/opencode/skillkit-audit-wrapper.py"
 
 # Only providers the controller can route through a trusted upstream.
 ALLOWED_MODEL_PROVIDERS = frozenset({"llama-router", "opencode", "opencode-go"})
@@ -215,6 +219,7 @@ class IsolationConfig:
     timeout_s: int = 600
     session: str | None = None
     expected_image_id: str | None = None
+    audit_key: str = ""
     resources: ResourceLimits = ResourceLimits()
     tmpfs: TmpfsMount = TmpfsMount()
     user: str = "10001:10001"
@@ -230,6 +235,7 @@ def _validate(config: IsolationConfig) -> IsolationConfig:
         raise IsolationError(f"mode {config.mode} is an explicit unsafe legacy path and has no container command")
     if not config.image.digest and not config.expected_image_id:
         raise IsolationError("evaluator image must be pinned by digest or verified by expected image ID")
+    _validate_audit_key(config.audit_key)
     _validate_runtime(config.runtime)
     _validate_network(config.network)
     _validate_model(config.model)
@@ -280,6 +286,11 @@ def _validate_resources(resources: ResourceLimits) -> ResourceLimits:
     if canonical_memory != resources.memory:
         return replace(resources, memory=canonical_memory)
     return resources
+
+
+def _validate_audit_key(audit_key: str) -> None:
+    if not isinstance(audit_key, str) or not _AUDIT_KEY_RE.fullmatch(audit_key):
+        raise IsolationError("isolated runs require a 64-character lowercase hex audit key")
 
 
 def _validate_timeout(timeout_s: int) -> None:
@@ -455,8 +466,7 @@ def docker_client_env(
 
 def assert_safe_argv(argv: list[str]) -> None:
     """Reject an argument vector that could widen the evaluator's trust boundary."""
-    marker = argv.index("--") if "--" in argv else -1
-    if marker != len(argv) - 2:
+    if len(argv) < 2 or argv[-2] != "--":
         raise IsolationError("unsafe argv: the prompt must follow the '--' end-of-options marker")
     for token in argv:
         if token in UNSAFE_ARGV_TOKENS or token.startswith(UNSAFE_ARGV_PREFIXES):
@@ -508,11 +518,16 @@ def build_evaluator_args(config: IsolationConfig, prompt: str, *, subcommand: st
         argv.extend(["--mount", mount.render()])
     for key in sorted(config.env):
         argv.extend(["--env", f"{key}={config.env[key]}"])
+    argv.extend(["--env", f"{AUDIT_KEY_ENV}={config.audit_key}"])
     for key in sorted(config.labels):
         argv.extend(["--label", f"{key}={config.labels[key]}"])
     argv.extend(
         [
             config.image.reference(),
+            "python",
+            "-I",
+            AUDIT_WRAPPER_PATH,
+            "--",
             "opencode",
             "run",
             "--format",

@@ -36,15 +36,19 @@ A failure at any step removes exactly the resources this run created.
 
 ## Audit limits
 
-Audit evidence comes only from controller-side channels: the lifecycle log, a captured gateway decision log, and independently collected kernel observations. Agent-written logs, transcripts, and databases are not audit authority.
+Audit evidence comes only from controller-side channels: the lifecycle log, signed records from the container-local syscall wrapper, and a captured gateway decision log. Agent-written logs, transcripts, and databases are not audit authority.
 
-The kernel observer is probed, not assumed. On the development host used for this increment the probe reports **unavailable**: the controller has no effective capabilities, `/dev/kmsg` cannot be read, `auditctl` and `ausearch` are absent, and tracefs is empty, although the kernel advertises the seccomp `log` and `notify` actions. Consequently:
+Isolated runs launch a self-contained wrapper as the container's PID 1. The wrapper makes itself non-dumpable and traces only its own child process tree with unprivileged `ptrace`; it never attaches to another process, never uses host-wide or shared-host tracing, and needs no capabilities beyond the already-unprivileged container account. It records selected filesystem and network syscalls: opens of protected resources, writes or denied attempts on read-only mounts, and connection attempts. Ordinary image-local reads such as `/etc/passwd` are not host-file access and do not create events.
 
-- Gateway decisions are observable only when the controller captures the decision log; firewall drops are not established by that log.
-- Filesystem-level attempts inside the container, including successful ones, are **not** independently observed.
-- A run without a usable observer is reported `INDETERMINATE`, never `OK`.
+The controller generates a per-run audit key, passes it only to the wrapper, and verifies an HMAC on every record. The wrapper removes the key from the traced child's environment and blocks descendant access to its own environment and descriptors. Every wrapper run emits signed start and end markers; a killed, crashed, truncated, or unsigned log leaves syscall coverage incomplete and the run `INDETERMINATE`, never `OK`.
 
-The capability probe does not attach an observer or collect syscall events. The current runner does not collect those events, so syscall coverage remains incomplete even when the probe reports an observer available. Other blind spots include kernel or runtime escapes and activity before any observer attaches.
+Gateway decision records come from the gateway container's logs after each turn, filtered by the turn start time and appended to `gateway.log`. An unavailable or ambiguous gateway lookup fails closed and leaves gateway coverage incomplete. Firewall drops are not established by that log.
+
+Remaining limits:
+
+- The syscall wrapper observes Linux x86_64 only and supports a bounded event budget; unsupported architectures and truncated logs fail closed.
+- The collector records policy-relevant syscalls, not every syscall, and it does not observe kernel or runtime escapes or activity before tracing starts.
+- Firewall drops and traffic rejected before reaching the gateway are not independently observed.
 
 ## Verdicts
 

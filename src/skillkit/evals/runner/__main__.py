@@ -218,6 +218,7 @@ def _isolated_executor(args: argparse.Namespace):
         expected_image_id=args.expected_image_id,
         network=args.network,
         docker=args.docker,
+        capture_gateway=True,
     )
 
 

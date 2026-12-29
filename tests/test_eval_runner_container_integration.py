@@ -64,6 +64,7 @@ def test_created_container_is_hardened(tmp_path: Path) -> None:
     client = container.DockerClient(executable=DOCKER, env={"PATH": "/usr/bin:/bin"})
     image = container.parse_image(TAG)
     config = IsolationConfig(
+        audit_key="e" * 64,
         mode=IsolationMode.CONTAINER,
         image=image,
         runtime=container.default_runtime(DOCKER),

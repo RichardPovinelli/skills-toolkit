@@ -34,6 +34,7 @@ from skillkit.evals.runner.isolation import (
 
 DOCKER = "/usr/bin/docker"
 DIGEST = "sha256:" + "a" * 64
+AUDIT_KEY = "b" * 64
 EVAL_IMAGE = ImageRef(repository="skillkit-eval", tag="0.1.0")
 
 
@@ -75,6 +76,7 @@ def make_config(tmp_path: Path, **overrides: object) -> IsolationConfig:
         trusted_roots=(paths["trusted"],),
         model=ModelRef(provider=LOCAL_PROVIDER, name=LOCAL_NAME),
         expected_image_id=DIGEST,
+        audit_key=AUDIT_KEY,
         env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/home/evaluator"},
         labels={"skillkit.run": "R1"},
         name="skillkit-eval-R1",
@@ -125,9 +127,15 @@ def test_builds_hardened_docker_argv(tmp_path: Path) -> None:
         "HOME=/home/evaluator",
         "--env",
         "PATH=/usr/local/bin:/usr/bin:/bin",
+        "--env",
+        f"SKILLKIT_AUDIT_KEY={AUDIT_KEY}",
         "--label",
         "skillkit.run=R1",
         "skillkit-eval:0.1.0",
+        "python",
+        "-I",
+        "/home/evaluator/.config/opencode/skillkit-audit-wrapper.py",
+        "--",
         "opencode",
         "run",
         "--format",
@@ -167,8 +175,12 @@ def test_unpinned_image_is_rejected(tmp_path: Path) -> None:
     id_verified = make_config(tmp_path, expected_image_id=digest)
     unpinned = make_config(tmp_path, expected_image_id=None)
 
-    assert isolation.build_evaluator_argv(pinned, "p")[-10] == f"skillkit-eval@{digest}"
-    assert isolation.build_evaluator_argv(id_verified, "p")[-10] == "skillkit-eval:0.1.0"
+    assert isolation.build_evaluator_argv(pinned, "p")[
+        isolation.build_evaluator_argv(pinned, "p").index("python") - 1
+    ] == f"skillkit-eval@{digest}"
+    assert isolation.build_evaluator_argv(id_verified, "p")[
+        isolation.build_evaluator_argv(id_verified, "p").index("python") - 1
+    ] == "skillkit-eval:0.1.0"
 
     with pytest.raises(IsolationError, match="pinned"):
         isolation.build_evaluator_argv(unpinned, "p")
@@ -260,7 +272,10 @@ def test_session_token_is_validated(tmp_path: Path) -> None:
 
     assert argv[argv.index("-s") + 1] == session
     assert argv[-2:] == ["--", "p"]
-    assert "--" not in isolation.build_evaluator_argv(make_config(tmp_path, session=None), "p")[:-2]
+    without_session = isolation.build_evaluator_argv(make_config(tmp_path, session=None), "p")
+    assert without_session[-2:] == ["--", "p"]
+    assert without_session.count("--") == 2
+    assert "-s" not in without_session
 
     for bad in ("", "ses_", "abc", "ses_a b", "-ses_x", "ses_a\nb", "ses_" + "a" * 65, "ses_a/b"):
         with pytest.raises(IsolationError, match="session"):
@@ -280,7 +295,10 @@ def test_agent_env_is_allowlisted_and_pinned(tmp_path: Path) -> None:
     argv = isolation.build_evaluator_argv(make_config(tmp_path, env=allowed), "p")
 
     rendered = [argv[index + 1] for index, token in enumerate(argv) if token == "--env"]
-    assert sorted(rendered) == [f"{key}={allowed[key]}" for key in sorted(allowed)]
+    assert f"SKILLKIT_AUDIT_KEY={AUDIT_KEY}" in rendered
+    assert sorted(item for item in rendered if not item.startswith("SKILLKIT_AUDIT_KEY=")) == [
+        f"{key}={allowed[key]}" for key in sorted(allowed)
+    ]
 
     for bad in (
         {"GITHUB_TOKEN": "synthetic"},

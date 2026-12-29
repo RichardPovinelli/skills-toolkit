@@ -301,6 +301,11 @@ def write_home_config(paths: RunPaths, model: str, *, isolated: bool = False) ->
             f"unsupported eval model provider {provider!r}: expected 'llama-router', 'opencode', or 'opencode-go'"
         )
     (home_config_dir / "opencode.jsonc").write_text(config, encoding="utf-8")
+    if isolated:
+        shutil.copyfile(
+            Path(__file__).with_name("audit_wrapper.py"),
+            home_config_dir / "skillkit-audit-wrapper.py",
+        )
     if paths.case.exposure.full_catalog or paths.case.skill_routing:
         (home_config_dir / "AGENTS.md").write_text(SKILL_ROUTING_INSTRUCTION, encoding="utf-8")
     _empty_home_dirs(paths.home_dir)

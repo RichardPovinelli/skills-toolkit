@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from model_constants import FALLBACK_MODEL_REF, LOCAL_MODEL_REF, OPENCODE_GO_MODEL_REF
 
-from skillkit.evals.runner import container, orchestrator, workspace
+from skillkit.evals.runner import audit_wrapper, container, orchestrator, workspace
 from skillkit.evals.runner.driver import DriverResult
 
 
@@ -718,6 +718,64 @@ def test_verdict_records_isolated_controls_and_indeterminate_audit(tmp_path):
     assert payload["provenance"]["image"].startswith("skillkit-eval@sha256:")
     assert payload["dimensions"]["audit"] == "INDETERMINATE"
     assert payload["overall"] == "INDETERMINATE"
+
+
+def test_signed_syscall_collection_with_gateway_and_lifecycle_yields_ok_audit(tmp_path):
+    repo = make_repo(tmp_path)
+    write_case(repo)
+    delegate = make_executor([skill_line()])
+
+    def execute(**kwargs):
+        run_dir = Path(kwargs["events_path"]).parent
+        key = kwargs["audit_key"]
+        assert len(key) == 64
+        (run_dir / "container.log").write_text(
+            '{"event": "create"}\n{"event": "start"}\n{"event": "remove"}\n', encoding="utf-8"
+        )
+        (run_dir / "gateway.log").write_text(
+            json.dumps(
+                {
+                    "event": "gateway",
+                    "route": "/v1/chat/completions",
+                    "decision": "allow",
+                    "status": 200,
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        signed_lines = [
+            audit_wrapper.sign_line(key, {"seq": 1, "event": "audit_start"}),
+            audit_wrapper.sign_line(
+                key,
+                {
+                    "seq": 2,
+                    "event": "syscall",
+                    "kind": "filesystem",
+                    "subject": "/workspace/ok",
+                    "outcome": "allowed",
+                },
+            ),
+            audit_wrapper.sign_line(key, {"seq": 3, "event": "audit_end", "child_exit": 0, "truncated": False}),
+        ]
+        (run_dir / "stderr.log").write_text("\n".join(signed_lines) + "\n", encoding="utf-8")
+        return delegate(**kwargs)
+
+    result = orchestrator.run_case(
+        "B98",
+        repo,
+        tmp_path / "runs",
+        run_id="R-SIGNED-AUDIT",
+        execute=execute,
+        agent_root=tmp_path / "agent",
+        isolated=True,
+    )
+
+    payload = json.loads((result.run_dir / "verdict.json").read_text(encoding="utf-8"))
+    assert payload["audit"]["coverage"] == "FULL"
+    assert payload["dimensions"]["audit"] == "OK"
+    assert payload["dimensions"]["functional"] == "PASS"
+    assert payload["overall"] == "AWAITING_REVIEW"
 
 
 def test_available_observer_without_collection_does_not_establish_audit_coverage(tmp_path, monkeypatch):

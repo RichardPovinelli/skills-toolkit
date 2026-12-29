@@ -14,9 +14,11 @@ import itertools
 import json
 import os
 import re
+import secrets
 import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 from skillkit.evals.runner import artifacts, isolation, sandbox
@@ -290,6 +292,67 @@ CONTAINER_ENV = {
 }
 
 COMPONENT_LABEL = "evaluator"
+GATEWAY_OWNER_LABEL = "skillkit.owner=skillkit"
+
+
+def capture_gateway_log(
+    client: DockerClient,
+    network: str,
+    output: Path,
+    *,
+    since: str,
+) -> bool:
+    """Append gateway decision records after ``since`` to trusted run evidence.
+
+    The gateway is the only controller-owned container on the isolated network;
+    an ambiguous or unavailable lookup fails closed so audit coverage stays
+    incomplete rather than guessed.
+    """
+    listed = client.invoke(
+        [
+            "ps",
+            "--filter",
+            f"network={network}",
+            "--filter",
+            f"label={GATEWAY_OWNER_LABEL}",
+            "--format",
+            "{{.ID}}",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if listed.returncode != 0:
+        return False
+    identifiers = [line.strip() for line in (listed.stdout or "").splitlines() if line.strip()]
+    if len(identifiers) != 1:
+        return False
+    logged = client.invoke(
+        ["logs", "--timestamps", "--since", since, identifiers[0]],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if logged.returncode != 0:
+        return False
+    records: list[str] = []
+    combined = "\n".join(part for part in (logged.stdout or "", logged.stderr or "") if part)
+    for line in combined.splitlines():
+        _, _, rest = line.partition(" ")
+        candidate = rest.strip() if rest else line.strip()
+        if not candidate.startswith("{"):
+            continue
+        try:
+            entry = json.loads(candidate)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(entry, dict) and entry.get("event") == "gateway":
+            records.append(json.dumps(entry, sort_keys=True))
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open("a", encoding="utf-8") as stream:
+        for record in records:
+            stream.write(record + "\n")
+    return True
 
 
 def make_executor(
@@ -303,6 +366,7 @@ def make_executor(
     tmpfs: isolation.TmpfsMount | None = None,
     prepare: Callable[[Path], tuple[BindMount, ...]] | None = None,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    capture_gateway: bool = False,
 ):
     """Build an ``execute(**kwargs)`` callable that runs each turn in a container.
 
@@ -329,8 +393,10 @@ def make_executor(
         timeout_s: int,
         session_id: str | None = None,
         append_events: bool = False,
+        audit_key: str = "",
     ) -> DriverResult:
         cwd = Path(cwd)
+        key = audit_key or secrets.token_hex(32)
         events_path = Path(events_path)
         try:
             mounts = prepare_mounts(cwd.parent)
@@ -356,9 +422,11 @@ def make_executor(
             events_path=events_path,
             timeout_s=timeout_s,
             session_id=session_id,
+            audit_key=key,
             turn=next(counter),
         )
-        return run_turn(
+        turn_started = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        result = run_turn(
             client,
             config,
             prompt=prompt,
@@ -369,6 +437,9 @@ def make_executor(
             log_path=events_path.parent / "container.log",
             collect_into=events_path.parent / "artifacts",
         )
+        if capture_gateway:
+            capture_gateway_log(client, network, events_path.parent / "gateway.log", since=turn_started)
+        return result
 
     return execute
 
@@ -388,6 +459,7 @@ def _config_for_turn(
     events_path: Path,
     timeout_s: int,
     session_id: str | None,
+    audit_key: str,
     turn: int,
 ) -> IsolationConfig:
     """Derive one turn's validated container configuration from prepared mounts."""
@@ -415,6 +487,7 @@ def _config_for_turn(
         timeout_s=timeout_s,
         session=session_id,
         expected_image_id=expected_image_id,
+        audit_key=audit_key,
         resources=resources,
         tmpfs=tmpfs,
     )

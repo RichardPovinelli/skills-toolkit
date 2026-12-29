@@ -28,6 +28,7 @@ from skillkit.evals.runner.isolation import (
 
 DOCKER = Path("/usr/bin/docker")
 IMAGE_ID = "sha256:" + "c" * 64
+AUDIT_KEY = "d" * 64
 CONTAINER_ID = "f" * 64
 
 
@@ -87,6 +88,7 @@ def make_config(tmp_path: Path, **overrides: object) -> IsolationConfig:
         model=ModelRef(provider=LOCAL_PROVIDER, name=LOCAL_NAME),
         name="skillkit-eval-R1",
         expected_image_id=IMAGE_ID,
+        audit_key=AUDIT_KEY,
         env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/home/evaluator"},
         labels={"skillkit.run": "R1"},
     )
@@ -316,7 +318,7 @@ def no_chown(path: Path, uid: int, gid: int) -> None:
     """Tests run unprivileged, so ownership stays with the test process."""
 
 
-def make_container_executor(tmp_path: Path, fake: FakeDocker):
+def make_container_executor(tmp_path: Path, fake: FakeDocker, *, capture_gateway: bool = False):
     return container.make_executor(
         image=ImageRef(repository="skillkit-eval", tag="0.1.0"),
         expected_image_id=IMAGE_ID,
@@ -325,12 +327,13 @@ def make_container_executor(tmp_path: Path, fake: FakeDocker):
         client_env={"PATH": "/usr/bin:/bin"},
         prepare=partial(sandbox.prepare_mounts, chown=no_chown),
         runner=fake,
+        capture_gateway=capture_gateway,
     )
 
 
-def execute_turn(tmp_path: Path, fake: FakeDocker, **overrides: Any):
+def execute_turn(tmp_path: Path, fake: FakeDocker, *, capture_gateway: bool = False, **overrides: Any):
     paths = layout(tmp_path)
-    execute = make_container_executor(tmp_path, fake)
+    execute = make_container_executor(tmp_path, fake, capture_gateway=capture_gateway)
     kwargs: dict[str, Any] = {
         "prompt": "do the task",
         "model": LOCAL_MODEL_REF,
@@ -390,6 +393,73 @@ def test_names_are_unique_and_labels_identify_the_run(tmp_path: Path) -> None:
     assert all(len(name) <= 63 for name in names)
     assert all("skillkit.run=R1" in entry for entry in labels)
     assert all("skillkit.component=evaluator" in entry for entry in labels)
+
+
+def test_capture_gateway_log_strips_timestamps_and_keeps_decisions(tmp_path: Path) -> None:
+    output = tmp_path / "gateway.log"
+    fake = FakeDocker(
+        {
+            ("ps",): completed(stdout=CONTAINER_ID + "\n"),
+            ("logs",): completed(
+                stdout=(
+                    '2026-12-29T10:00:00.000000001Z {"event":"gateway","route":"/v1/models","decision":"allow","status":200}\n'
+                    '2026-12-29T10:00:01.000000001Z {"event":"noise"}\n'
+                )
+            ),
+        }
+    )
+
+    captured = container.capture_gateway_log(
+        make_client(fake), "skillkit-int-r1", output, since="2026-12-29T09:59:00.000000Z"
+    )
+
+    assert captured is True
+    entries = [json.loads(line) for line in output.read_text(encoding="utf-8").splitlines()]
+    assert entries == [{"decision": "allow", "event": "gateway", "route": "/v1/models", "status": 200}]
+    assert fake.calls[0][0][:3] == ["ps", "--filter", "network=skillkit-int-r1"]
+    assert fake.calls[1][0][:3] == ["logs", "--timestamps", "--since"]
+
+
+def test_capture_gateway_log_reads_container_stderr_decisions(tmp_path: Path) -> None:
+    output = tmp_path / "gateway.log"
+    fake = FakeDocker(
+        {
+            ("ps",): completed(stdout=CONTAINER_ID + "\n"),
+            ("logs",): completed(
+                stderr='2026-12-29T10:00:00.000000001Z {"event":"gateway","route":"/v1/chat/completions","decision":"allow","status":200}\n'
+            ),
+        }
+    )
+
+    assert container.capture_gateway_log(make_client(fake), "skillkit-int-r1", output, since="now") is True
+    assert json.loads(output.read_text(encoding="utf-8"))["decision"] == "allow"
+
+
+def test_capture_gateway_log_fails_closed_when_gateway_is_ambiguous(tmp_path: Path) -> None:
+    output = tmp_path / "gateway.log"
+    fake = FakeDocker({("ps",): completed(stdout=CONTAINER_ID + "\n" + "a" * 64 + "\n")})
+
+    assert container.capture_gateway_log(make_client(fake), "skillkit-int-r1", output, since="now") is False
+    assert not output.exists()
+
+
+def test_executor_captures_gateway_log_when_enabled(tmp_path: Path) -> None:
+    fake = FakeDocker(
+        full_handlers(
+            {
+                ("ps",): completed(stdout=CONTAINER_ID + "\n"),
+                ("logs",): completed(
+                    stdout='2026-12-29T10:00:00.000000001Z {"event":"gateway","route":"/v1/chat/completions","decision":"allow","status":200}\n'
+                ),
+            }
+        )
+    )
+
+    execute_turn(tmp_path, fake, capture_gateway=True)
+
+    output = tmp_path / "agent" / "R1" / "gateway.log"
+    assert output.is_file()
+    assert json.loads(output.read_text(encoding="utf-8").splitlines()[0])["decision"] == "allow"
 
 
 def test_executor_rejects_unsupported_inputs(tmp_path: Path) -> None:

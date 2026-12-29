@@ -215,6 +215,19 @@ def test_write_home_config_uses_builtin_opencode_provider_for_hosted_models(
     assert "llama-router" not in config_text
 
 
+def test_write_home_config_installs_audit_wrapper_only_for_isolated_runs(tmp_path: Path) -> None:
+    paths = build(tmp_path)
+
+    workspace.write_home_config(paths, "llama-router/test-model")
+    assert not (paths.home_dir / ".config" / "opencode" / "skillkit-audit-wrapper.py").exists()
+
+    other = build(tmp_path / "isolated")
+    workspace.write_home_config(other, "llama-router/test-model", isolated=True)
+    wrapper = other.home_dir / ".config" / "opencode" / "skillkit-audit-wrapper.py"
+    assert wrapper.is_file()
+    assert "SKILLKIT_AUDIT_KEY" in wrapper.read_text(encoding="utf-8")
+
+
 def test_write_home_config_rejects_unsupported_provider(tmp_path: Path) -> None:
     paths = build(tmp_path)
 
